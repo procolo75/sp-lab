@@ -210,7 +210,15 @@
     }
     // sparsi: fiocchi o stelline dove c'è posto
     function scatter(F, free, kind, size, max, seed) {
-      if (kind === 'nessuno' || empty(free)) return;
+      if (kind === 'nessuno' || empty(free)) return 0;
+      // dove i muri sono pieni di porte e finestre prova con decorazioni più piccole
+      for (const k of [1, 0.8, 0.65]) {
+        const n = scatterAt(F, free, kind, Math.max(kind === 'stelle' ? 5 : 4.6, size * k), max, seed);
+        if (n || size * k <= 4.6) return n;
+      }
+      return 0;
+    }
+    function scatterAt(F, free, kind, size, max, seed) {
       const R = rng(seed), b = bounds(free), pts = [], st = size * 1.7;
       for (let y = b.y0 + size / 2; y < b.y1; y += st) for (let x = b.x0 + size / 2; x < b.x1; x += st) pts.push([x + (R() - 0.5) * st * 0.6, y + (R() - 0.5) * st * 0.6]);
       for (let i = pts.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [pts[i], pts[j]] = [pts[j], pts[i]]; }
@@ -224,6 +232,7 @@
         else F.decor.push(flake(x, y, s / 2, 1));
         free = D(free, C2(x, y, s / 2 + 3.5, 20)); n++;
       }
+      return n;
     }
 
     // ---------- motivi del tetto (coordinate della falda: x dal colmo verso la gronda, y lungo la casa) ----------
@@ -596,6 +605,8 @@
         const shape = U([stc, tail]);
         comet = { base: U([shape, RECT(-1.3, apex - 2, 1.3, cyS - R0 * 0.3)]), decor: clean(OFF(shape, -0.7, 'Miter'), 0.8), top: cyS + R0 };
       }
+      let nSparsi = 0;
+      const luci = !!p.foroLuci, luciD = Math.max(3, Math.min(16, +p.foroLuciD || 7));
       function wallPiece(name, which) {
         const gable = which !== 'side', Wd = gable ? W : Dp, F = newFace(), R = rng(seed + which.length * 31);
         let outline = wallOutline(Wd, gable);
@@ -611,12 +622,24 @@
             F.decor.push(D(I(OFF(hole, 2.4, 'Miter'), RECT(-W, 0, W, yo + 3)), OFF(hole, 0.9, 'Miter')));
             F.keep.push(RECT(-xo - 2, 0, xo + 2, yo + 3.5));
           } else if (style === 'babbo') {
-            barnDoor(F, 0, W * 0.38, Hw * 0.6);
+            // cartello col nome sopra il portone, a cavallo del timpano: nelle case piccole scende verso il portone
+            // e si abbassa, e se non basta il portone si accorcia
+            const apex = Hw + Hr, dS = (snow ? bw : 0) * ca + 1.4, hLim = W / 2 - sp - 3.5;
+            const halfAt = y1 => Math.min((apex - y1) / Math.tan(th) - dS / sa, hLim);
+            const y1cap = apex - (hLim + dS / sa) * Math.tan(th);
+            let sg = null;
+            for (const dr of [0.6, 0.52, 0.45]) {
+              const dTop = Hw * dr + 2.6;
+              for (let sh = Math.max(8, Math.min(13, Hw * 0.26)); sh >= 6 && !sg; sh -= 0.5) {
+                const y0 = Math.max(dTop, Math.min(Hw - sh * 0.55, y1cap - sh)), half = halfAt(y0 + sh);
+                if (half >= 7.5) sg = { x0: -half, x1: half, y0, y1: y0 + sh, dr };
+              }
+              if (sg) break;
+            }
+            barnDoor(F, 0, W * 0.38, Hw * (sg ? sg.dr : 0.6));
             for (const s of [-1, 1]) windowAt(F, 'tonda', s * W * 0.34, Hw * 0.3, W * 0.13, W * 0.13, holed);
-            // cartello col nome appeso sotto il timpano
-            const sh = Math.max(8, Math.min(13, Hw * 0.26)), y0 = Hw - sh * 0.55, y1 = y0 + sh;
-            const dS = (snow ? bw : 0) * ca + 1.4, half = Math.min((Hw + Hr - y1) / Math.tan(th) - dS / sa, W / 2 - sp - 3.5);
-            if (half > 8) signAt(F, { x0: -half, x1: half, y0, y1 });
+            if (sg) signAt(F, sg);
+            else if (signTxt()) notes.push(`~Il cartello "${signTxt()}" non ci sta sulla facciata: allarga la casa o aumenta la pendenza del tetto`);
           } else if (style === 'zenzero') {
             doorAt(F, 'arco', 0, W * 0.26, Hw * 0.58, { heart: holed });
             for (const s of [-1, 1]) windowAt(F, 'arco', s * W * 0.3, Hw * 0.3, W * 0.17, winH(0.42), holed);
@@ -639,9 +662,25 @@
           if (style === 'capanna') windowAt(F, 'quadra', 0, Hw * 0.4, W * 0.16, winH(0.26), holed);
           else if (style === 'chiesa') windowAt(F, 'acuta', 0, Hw * 0.28, W * 0.12, winH(0.44), holed);
           else for (const s of [-1, 1]) windowAt(F, style === 'zenzero' ? 'arco' : style === 'chiesa' ? 'acuta' : 'quadra', s * W * 0.24, Hw * 0.32, W * 0.16, winH(style === 'nordica' ? 0.42 : 0.36), holed, { shutters: style === 'baita' });
+          // foro per far entrare una lucina del filo di luci di Natale: in basso, dove non ci sono finestre
+          if (luci) {
+            const r = luciD / 2, kb0 = U(F.keep), kb = kb0 && OFF(kb0, -1.6), xs = [0]; for (let x = 1; x < W / 2; x += 1) xs.push(-x, x);
+            const inW = OFF(outline, -2.6, 'Miter');
+            for (let y = r + 2.6; !F.luce && y + r + 2 < Hw + Hr; y += 0.5)
+              for (const x of xs) {
+                const c = C2(x, y, r + 2.2, 32);
+                if (Math.abs(x) + r + 2.2 > W / 2 - sp - tol - 2.5 || !empty(D(C2(x, y, r, 32), inW)) || (kb && !empty(I(c, kb)))) continue;
+                F.luce = { x, y, r }; break;
+              }
+            if (F.luce) {
+              const { x, y } = F.luce;
+              F.holes.push(C2(x, y, r, 40));
+              F.keep.push(C2(x, y, r + 2.2, 32));
+            } else notes.push(`~Il foro per la lucina da ${fmt(luciD)} mm non ci sta sul retro: allarga o alza la casa, o scegli un foro più piccolo`);
+          }
         } else {
           if (style === 'capanna') windowAt(F, 'quadra', 0, Hw * 0.42, Dp * 0.16, winH(0.24), holed);
-          else if (style === 'babbo') for (const s of [-1, 1]) windowAt(F, 'quadra', s * Dp * 0.24, Hw * 0.32, Dp * 0.15, winH(0.36), holed, { shutters: true });
+          else if (style === 'babbo') for (const s of [-1, 1]) windowAt(F, 'quadra', s * Dp * 0.24, Hw * 0.3, Dp * 0.15, winH(0.3), holed, { shutters: true });
           else if (style === 'chiesa') for (const k of [-1, 0, 1]) windowAt(F, 'acuta', k * Dp * 0.27, Hw * 0.24, Math.min(Dp * 0.1, 8), winH(0.52), holed);
           else if (style === 'bottega') windowAt(F, 'quadra', 0, Hw * 0.34, Dp * 0.18, winH(0.32), holed);
           else for (const s of [-1, 1]) windowAt(F, style === 'zenzero' ? 'arco' : 'quadra', s * Dp * 0.24, Hw * (style === 'baita' ? 0.36 : 0.3), Dp * (style === 'baita' ? 0.13 : 0.17), winH(style === 'baita' ? 0.3 : 0.4), holed, { shutters: style === 'baita' });
@@ -654,7 +693,7 @@
           const rFit = ((apex - yb) * ca - dS) / (1 + ca);
           const s0 = Math.min(ORN_S(rFit), W * 0.26, Hr * 0.75), cy = apex - (ORN_R(s0) + dS) / ca;
           const kindHere = which === 'back' ? ornB : orn;
-          if (kindHere !== 'nessuno' && s0 < ORN_MIN && !(which === 'front' && (ext || st.cartello)))
+          if (kindHere !== 'nessuno' && s0 < ORN_MIN && !(which === 'front' && (ext || st.cartello)) && !(F.luce && F.luce.y > Hw * 0.8))
             notes.push(`~Nel timpano ${which === 'back' ? 'del retro ' : ''}non c'è posto per l'ornamento: allarga la casa o aumenta la pendenza del tetto`);
           if (which === 'front' && ext === 'torre') {
             ornament(F, orn, 0, Hw + Hr * 0.3, Math.min(Hr * 0.5, W * 0.3, tower.Tw * 0.62), holed);
@@ -696,7 +735,7 @@
           let free = D(D(OFF(outline, -3, 'Miter'), U(F.keep)), RECT(-Wd, -10, Wd, Hw * 0.22));
           if (snow && gable) free = D(free, OFF(D(outline, MV(outline, 0, -bw * 2.8)), 1));
           if (sign) free = D(free, RECT(-W, Hw, W, sign.vF + 30));
-          scatter(F, free, sparsi, Math.max(6.5, Math.min(9, W * 0.13)), gable ? 6 : 3, seed + which.length * 17);
+          nSparsi += scatter(F, free, sparsi, Math.max(6.5, Math.min(9, W * 0.13)), gable ? 6 : 3, seed + which.length * 17);
         }
         let holes = U(F.holes);
         if (holes) holes = I(holes, OFF(outline, -1.2, 'Miter'));
@@ -711,12 +750,15 @@
         // la scritta dell'insegna non passa dalla pulizia: è già ingrossata quanto serve (signText)
         if (F.text) decor = U([D(decor, OFF(F.text, 0.6)), I(F.text, OFF(base, -0.25))]);
         if (which === 'front' && comet) decor = U([decor, comet.decor]);
+        // anello attorno al foro della lucina
+        if (F.luce) { const { x, y, r } = F.luce; decor = U([D(decor, C2(x, y, r + 2.1, 40)), D(C2(x, y, r + 1.6, 40), C2(x, y, r + 0.45, 40))]); }
         const tabs = U([bottomTabs(Wd, which === 'front'), which === 'side' ? sideTopTabs() : (which === 'back' || frontCovered) ? gableTabs() : null]);
         base = U([base, tabs]);
         return { name, base, decor, kind: which };
       }
 
       const front = wallPiece('Facciata', 'front'), back = wallPiece('Retro', 'back'), side = wallPiece('Fianco', 'side');
+      if (sparsi !== 'nessuno' && !nSparsi) notes.push('~Sparsi sui muri: tra porte, finestre e ornamenti non resta posto. Allarga o alza la casa, oppure togli la neve sui bordi');
 
       // ===== tetto: una falda (x dal colmo verso la gronda, y lungo la casa); l'altra è la stessa specchiata =====
       function roofPiece() {
@@ -1011,6 +1053,7 @@
       info.push(['Canali', telaio ? `larghi ${fmt(gW)} mm e alti ${fmt(gH)} mm: si spezzano con le dita, rifinisci con una lima o un tronchesino` : 'niente telaio: i pezzi sono sciolti']);
       info.push(['Incastri', `${slide ? `angoli a scorrimento (le pareti si incrociano e sporgono di ${fmt(eC)} mm)` : `angoli a pettine (${n} denti)`}, linguette nella base e nelle asole del tetto; gioco ${fmt(gl)} mm per lato. Prima stampa la prova incastri`]);
       info.push(['Montaggio', `1) facciata e retro nelle fessure della base, 2) i fianchi ${slide ? 'calati dall\'alto nelle fessure di facciata e retro' : 'tra i denti'}, 3) le falde sulle linguette, ${chim ? '4) il camino: i fianchi in piedi, davanti e dietro calati dall\'alto nelle loro fessure, poi a cavallo del colmo con le linguette nelle asole delle falde, 5' : '4'}) ${accs.length ? accs.map(a => a.name.replace(/ \d$| (sinistra|destra)$/, '').toLowerCase()).filter((x, i, a) => a.indexOf(x) === i).join(', ') : 'gli accessori'} nelle loro fessure`]);
+      if (luci) info.push(['Lucina', `foro da ${fmt(luciD)} mm in basso sul retro: infila da dietro una lucina del filo di luci di Natale (entra la lampadina, il portalampada resta fuori)`]);
       if (holed) info.push(['Luce', W - 2 * sp >= 40 && Dp - 2 * sp >= 40 ? 'dentro ci sta un lumino LED da 38 mm: le finestre si illuminano' : 'per un lumino LED da 38 mm servono almeno 44 mm di larghezza e profondità']);
       if (lay < 0.4) notes.push('~Strato colorato sotto 0,4 mm: con colori chiari su scuri si vede il colore sotto');
       if (sp < 1.4) notes.push('Pezzi sotto 1,4 mm di spessore: gli incastri sono delicati, meglio 1,6 mm');
