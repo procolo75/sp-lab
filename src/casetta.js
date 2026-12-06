@@ -213,23 +213,25 @@
       if (kind === 'nessuno' || empty(free)) return 0;
       // dove i muri sono pieni di porte e finestre prova con decorazioni più piccole
       for (const k of [1, 0.8, 0.65]) {
-        const n = scatterAt(F, free, kind, Math.max(kind === 'stelle' ? 5 : 4.6, size * k), max, seed);
-        if (n || size * k <= 4.6) return n;
+        const n = scatterAt(F, free, kind, Math.max(kind === 'stelle' ? 5 : 4.4, size * k), max, seed);
+        if (n || size * k <= 4.4) return n;
       }
       return 0;
     }
     function scatterAt(F, free, kind, size, max, seed) {
-      const R = rng(seed), b = bounds(free), pts = [], st = size * 1.7;
-      for (let y = b.y0 + size / 2; y < b.y1; y += st) for (let x = b.x0 + size / 2; x < b.x1; x += st) pts.push([x + (R() - 0.5) * st * 0.6, y + (R() - 0.5) * st * 0.6]);
+      const R = rng(seed), b = bounds(free), pts = [], st = Math.max(1.6, size * 0.5);
+      for (let y = b.y0 + size / 2; y < b.y1; y += st) for (let x = b.x0 + size / 2; x < b.x1; x += st) pts.push([x + (R() - 0.5) * st * 0.8, y + (R() - 0.5) * st * 0.8]);
       for (let i = pts.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [pts[i], pts[j]] = [pts[j], pts[i]]; }
       let n = 0;
       for (const [x, y] of pts) {
         if (n >= max) break;
-        const s = size * (0.75 + 0.4 * R()), c = C2(x, y, s / 2 + 1.3, 20);
+        const s = size * (0.8 + 0.35 * R()), c = C2(x, y, s / 2 + 0.8, 20);
         if (!empty(D(c, free))) continue;
+        // i sparsi coprono assi e mattoni: sotto di loro il disegno del muro si interrompe (F.sp)
+        F.sp = F.sp || [];
         if (kind === 'stelle') F.holes.push(MV(ROT(star(0, 0, s * 0.5), R() * 30), x, y));
-        else if (kind === 'cuori') F.decor.push(heart(x, y, s * 0.8));
-        else F.decor.push(flake(x, y, s / 2, 1));
+        else if (kind === 'cuori') F.sp.push(heart(x, y, s * 0.8));
+        else F.sp.push(s < 8 ? flake(x, y, s / 2, 0.95, 5) : flake(x, y, s / 2, 1));
         free = D(free, C2(x, y, s / 2 + 3.5, 20)); n++;
       }
       return n;
@@ -662,30 +664,32 @@
             for (const s of [-1, 1]) windowAt(F, 'quadra', s * W * 0.3, Hw * 0.3, W * 0.13, winH(0.42), holed);
           }
         } else if (which === 'back') {
-          if (style === 'capanna') windowAt(F, 'quadra', 0, Hw * 0.4, W * 0.16, winH(0.26), holed);
-          else if (style === 'chiesa') windowAt(F, 'acuta', 0, Hw * 0.28, W * 0.12, winH(0.44), holed);
-          else for (const s of [-1, 1]) windowAt(F, style === 'zenzero' ? 'arco' : style === 'chiesa' ? 'acuta' : 'quadra', s * W * 0.24, Hw * 0.32, W * 0.16, winH(style === 'nordica' ? 0.42 : 0.36), holed, { shutters: style === 'baita' });
-          // foro per far entrare una lucina del filo di luci di Natale: in basso, dove non ci sono finestre
+          // foro per una lucina del filo di luci di Natale: sempre in basso al centro; le finestre che gli stanno sopra salgono
+          const lr = luciD / 2, ly = lr + 2.6, lTop = luci ? ly + lr + 5.5 : 0;
+          const win = (kind, cx, y0, w, h, ex) => {
+            if (luci && Math.abs(cx) - w / 2 < lr + 3.5 && y0 < lTop) { h = Math.min(h, Hw - 2.5 - lTop); y0 = lTop; }
+            if (h > 4) windowAt(F, kind, cx, y0, w, h, holed, ex);
+          };
+          const twoW = !(sparsi !== 'nessuno' && W < 40);   // case piccole con i sparsi: una finestra sola, in mezzo
+          if (style === 'capanna') win('quadra', 0, Hw * 0.4, W * 0.16, winH(0.26));
+          else if (style === 'chiesa') win('acuta', 0, Hw * 0.28, W * 0.12, winH(0.44));
+          else {
+            const kind = style === 'zenzero' ? 'arco' : 'quadra', hh = winH(style === 'nordica' ? 0.42 : 0.36), ex = { shutters: style === 'baita' };
+            if (twoW) for (const s of [-1, 1]) win(kind, s * W * 0.24, Hw * 0.32, W * 0.16, hh, ex);
+            else win(kind, 0, Hw * 0.32, W * 0.18, hh, ex);
+          }
           if (luci) {
-            const r = luciD / 2, kb0 = U(F.keep), kb = kb0 && OFF(kb0, -1.6), xs = [0]; for (let x = 1; x < W / 2; x += 1) xs.push(-x, x);
-            const inW = OFF(outline, -2.6, 'Miter');
-            for (let y = r + 2.6; !F.luce && y + r + 2 < Hw + Hr; y += 0.5)
-              for (const x of xs) {
-                const c = C2(x, y, r + 2.2, 32);
-                if (Math.abs(x) + r + 2.2 > W / 2 - sp - tol - 2.5 || !empty(D(C2(x, y, r, 32), inW)) || (kb && !empty(I(c, kb)))) continue;
-                F.luce = { x, y, r }; break;
-              }
-            if (F.luce) {
-              const { x, y } = F.luce;
-              F.holes.push(C2(x, y, r, 40));
-              F.keep.push(C2(x, y, r + 2.2, 32));
-            } else notes.push(`~Il foro per la lucina da ${fmt(luciD)} mm non ci sta sul retro: allarga o alza la casa, o scegli un foro più piccolo`);
+            F.luce = { x: 0, y: ly, r: lr };
+            F.holes.push(C2(0, ly, lr, 40));
+            F.keep.push(C2(0, ly, lr + 2.2, 32));
           }
         } else {
+          const twoS = !(sparsi !== 'nessuno' && Dp < 40);   // fianchi piccoli con i sparsi: una finestra sola
           if (style === 'capanna') windowAt(F, 'quadra', 0, Hw * 0.42, Dp * 0.16, winH(0.24), holed);
-          else if (style === 'babbo') for (const s of [-1, 1]) windowAt(F, 'quadra', s * Dp * 0.24, Hw * 0.3, Dp * 0.15, winH(0.3), holed, { shutters: true });
+          else if (style === 'babbo') { if (twoS) for (const s of [-1, 1]) windowAt(F, 'quadra', s * Dp * 0.24, Hw * 0.3, Dp * 0.15, winH(0.3), holed, { shutters: true }); else windowAt(F, 'quadra', 0, Hw * 0.3, Dp * 0.17, winH(0.3), holed, { shutters: true }); }
           else if (style === 'chiesa') for (const k of [-1, 0, 1]) windowAt(F, 'acuta', k * Dp * 0.27, Hw * 0.24, Math.min(Dp * 0.1, 8), winH(0.52), holed);
           else if (style === 'bottega') windowAt(F, 'quadra', 0, Hw * 0.34, Dp * 0.18, winH(0.32), holed);
+          else if (!twoS) windowAt(F, style === 'zenzero' ? 'arco' : 'quadra', 0, Hw * (style === 'baita' ? 0.36 : 0.3), Dp * (style === 'baita' ? 0.15 : 0.19), winH(style === 'baita' ? 0.3 : 0.4), holed, { shutters: style === 'baita' });
           else for (const s of [-1, 1]) windowAt(F, style === 'zenzero' ? 'arco' : 'quadra', s * Dp * 0.24, Hw * (style === 'baita' ? 0.36 : 0.3), Dp * (style === 'baita' ? 0.13 : 0.17), winH(style === 'baita' ? 0.3 : 0.4), holed, { shutters: style === 'baita' });
         }
         // ---- timpano ----
@@ -735,8 +739,13 @@
         }
         // ---- sparsi ----
         if (sparsi !== 'nessuno') {
-          let free = D(D(OFF(outline, -3, 'Miter'), U(F.keep)), RECT(-Wd, -10, Wd, Hw * 0.22));
-          if (snow && gable) free = D(free, OFF(D(outline, MV(outline, 0, -bw * 2.8)), 1));
+          // dove c'è posto: lontano dai bordi, da porte e finestre (con i loro margini un po' ridotti), dalla neve
+          const kp = U(F.keep);
+          let free = D(D(OFF(outline, -2.4, 'Miter'), kp && OFF(kp, -1.4)), RECT(-Wd, -10, Wd, Math.max(3, Hw * 0.1)));
+          if (snow && gable) free = D(free, OFF(D(outline, MV(outline, 0, -bw * 2.2)), 0.6));
+          if (F.ornKeep) free = D(free, F.ornKeep);
+          if (F.luce) free = D(free, C2(F.luce.x, F.luce.y, F.luce.r + 2.8, 32));
+          if (slide) free = D(free, OFF(crossFree(Wd, Hw, sp, tol), 1));
           if (sign) free = D(free, RECT(-W, Hw, W, sign.vF + 30));
           nSparsi += scatter(F, free, sparsi, Math.max(6.5, Math.min(9, W * 0.13)), gable ? 6 : 3, seed + which.length * 17);
         }
@@ -745,6 +754,7 @@
         let base = D(outline, holes);
         if (which === 'front' && comet) base = U([base, comet.base]);
         let decor = U(F.decor);
+        if (F.sp) { const spU = U(F.sp); decor = U([D(decor, OFF(spU, 0.8)), spU]); }
         if (grooves) decor = D(decor, D(grooves, OFF(keepAll, 0)));
         decor = I(decor, OFF(base, -0.25));
         decor = I(decor, safe);
