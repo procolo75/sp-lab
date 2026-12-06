@@ -4874,12 +4874,12 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       const r = s * 0.27, tip = C2(cx, cy - s * 0.46, 0.25, 8);
       return U([HULL([C2(cx - s * 0.22, cy + s * 0.12, r), tip]), HULL([C2(cx + s * 0.22, cy + s * 0.12, r), tip])]);
     }
-    function flake(cx, cy, r, w = 1) {
+    function flake(cx, cy, r, w = 1, rBr = 3.2) {   // rBr: rami solo oltre questo raggio
       const out = [];
       for (let k = 0; k < 6; k++) {
         const a = (90 + k * 60) * DEG, ca = Math.cos(a), sa = Math.sin(a);
         out.push(stroke([[cx, cy], [cx + r * ca, cy + r * sa]], w));
-        if (r > 3.2) for (const s of [-1, 1]) {
+        if (r > rBr) for (const s of [-1, 1]) {
           const bx = cx + 0.55 * r * ca, by = cy + 0.55 * r * sa, b = a + s * 45 * DEG;
           out.push(stroke([[bx, by], [bx + 0.36 * r * Math.cos(b), by + 0.36 * r * Math.sin(b)]], w));
         }
@@ -4942,23 +4942,44 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       F.door = sh;
       return sh;
     }
+    // portone del laboratorio: due ante con la cornice e la Z delle assi, maniglie al centro
+    function barnDoor(F, x, w, h) {
+      const sh = RECT(x - w / 2, 0, x + w / 2, h);
+      F.decor.push(D(OFF(sh, FR, 'Miter'), U([sh, RECT(x - w, -5, x + w, 0)])));
+      for (const s of [-1, 1]) {
+        const a0 = s < 0 ? x - w / 2 + 1.4 : x + 0.7, a1 = s < 0 ? x - 0.7 : x + w / 2 - 1.4, leaf = RECT(a0, 1.4, a1, h - 1.4);
+        const inner = OFF(leaf, -1.1, 'Miter');
+        F.decor.push(D(leaf, inner));
+        if (!empty(inner)) {
+          const b = bounds(inner);
+          F.decor.push(I(U([RECT(b.x0, b.y0 + b.h / 2 - 0.55, b.x1, b.y0 + b.h / 2 + 0.55), stroke([[b.x0, b.y0], [b.x1, b.y0 + b.h / 2]], 1.1), stroke([[b.x0, b.y0 + b.h / 2], [b.x1, b.y1]], 1.1)]), inner));
+        }
+        F.decor.push(C2(x + s * 2.2, h * 0.48, 1.0));
+      }
+      F.keep.push(OFF(sh, FR + 2.2, 'Miter'));
+      F.door = sh;
+    }
     function wreath(F, cx, cy, r) {
       const ring = D(C2(cx, cy, r, 48), C2(cx, cy, r - 1.6, 48));
       F.decor.push(ring, bow(cx, cy - r + 0.4, r * 0.9));
       F.keep.push(C2(cx, cy, r + 2.5));
     }
     // ornamento nel timpano: cuore o stella traforati con il bordo, fiocco di neve, finestra tonda, ghirlanda
+    // s = misura dell'ornamento: ci sta in un cerchio di raggio ORN_R(s) attorno a (cx, cy), bordo compreso
+    const ORN_R = (s) => 0.55 * s + 1.6, ORN_S = (r) => (r - 1.6) / 0.55, ORN_MIN = 5;
     function ornament(F, kind, cx, cy, s, holed) {
-      if (kind === 'nessuno' || s < 6) return;
+      if (kind === 'nessuno' || s < ORN_MIN) return false;
+      F.ornKeep = C2(cx, cy, ORN_R(s) + 1.2, 48);   // qui la neve che cola dal tetto non arriva
       if (kind === 'cuore' || kind === 'stella') {
         const sh = kind === 'cuore' ? heart(cx, cy, s) : star(cx, cy, s * 0.55);
         if (holed) F.holes.push(sh); else F.decor.push(OFF(sh, -0.01));
         F.decor.push(D(OFF(sh, 1.6), sh));
         F.keep.push(OFF(sh, 3.6));
-      } else if (kind === 'fiocco') { F.decor.push(flake(cx, cy, s * 0.5, 1.2)); F.keep.push(C2(cx, cy, s * 0.5 + 2.5)); }
+      } else if (kind === 'fiocco') { F.decor.push(flake(cx, cy, s * 0.5, s < 9 ? 0.95 : 1.2, s < 9 ? 5 : 3.2)); F.keep.push(C2(cx, cy, s * 0.5 + 2.5)); }
       else if (kind === 'tondo') windowAt(F, 'tonda', cx, cy - s * 0.4, s * 0.8, s * 0.8, holed);
       else if (kind === 'rosone') windowAt(F, 'rosone', cx, cy - s * 0.45, s * 0.9, s * 0.9, holed);
       else if (kind === 'ghirlanda') wreath(F, cx, cy, s * 0.45);
+      return true;
     }
     // tenda a strisce sopra la vetrina (bottega): strisce alterne col bordo a festoni
     function awning(F, x0, x1, y, h) {
@@ -5039,6 +5060,13 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
           lines.push(RECT(x - g / 2, y0 - 1, x + g / 2, y1 + 1));
           for (let y = y0 - bwd + (i % 2) * bwd / 2; y < y1 + bwd; y += bwd) lines.push(RECT(x, y - g / 2, x + bh, y + g / 2));
         }
+      } else if (kind === 'paglia') {
+        // fasce di paglia sovrapposte: un taglio lungo la casa ogni 6 mm e fili lungo la pendenza, sfalsati
+        const bh = 6;
+        for (let i = 0, x = 1.5; x < L + bh; i++, x += bh) {
+          lines.push(RECT(x - g / 2, y0 - 1, x + g / 2, y1 + 1));
+          for (let y = y0 + 1 + R() * 2; y < y1; y += 1.7 + 0.9 * R()) lines.push(RECT(x + 1.2 + 2.2 * R(), y - g / 2, x + bh, y + g / 2));
+        }
       } else if (kind === 'assi') {
         const bwd = 5.5;
         for (let y = y0 + bwd; y < y1; y += bwd) {
@@ -5078,8 +5106,12 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       chiesa: { pitch: 46, ovE: 4, ovF: 4, tetto: 'tegole', pareti: 'pietra', orn: 'rosone', ornB: 'tondo', sparsi: 'stelle', neve: 'goccia', ext: 'torre' },
       bottega: { pitch: 34, ovE: 5, ovF: 4, tetto: 'tegole', pareti: 'mattoni', orn: 'stella', ornB: 'stella', sparsi: 'fiocchi', neve: 'goccia', ext: 'insegna' },
       nordica: { pitch: 55, ovE: 4, ovF: 3, tetto: 'assi', pareti: 'liscio', orn: 'stella', ornB: 'cuore', sparsi: 'fiocchi', neve: 'pizzo', drifts: true },
+      // capanna del presepe: facciata aperta con le travi, tetto di paglia, stella cometa sul colmo
+      capanna: { pitch: 38, ovE: 6, ovF: 5, tetto: 'paglia', pareti: 'assi', orn: 'nessuno', ornB: 'tondo', sparsi: 'nessuno', neve: 'goccia', aperta: true },
+      // laboratorio di Babbo Natale: portone a due ante, cartello col nome nel timpano, camino che fuma
+      babbo: { pitch: 45, ovE: 5, ovF: 4, tetto: 'tegole', pareti: 'assi', orn: 'stella', ornB: 'cuore', sparsi: 'fiocchi', neve: 'goccia', cartello: true, camino: 'fumo' },
     };
-    const NAMES = { zenzero: 'Casetta di pan di zenzero', baita: 'Baita di montagna', chiesa: 'Chiesetta', bottega: 'Bottega', nordica: 'Casa nordica' };
+    const NAMES = { zenzero: 'Casetta di pan di zenzero', baita: 'Baita di montagna', chiesa: 'Chiesetta', bottega: 'Bottega', nordica: 'Casa nordica', capanna: 'Capanna del presepe', babbo: 'Casa di Babbo Natale' };
 
     function cardify(flatList, p, notes, sp, lay) {
       const T = H.decor || {};
@@ -5297,6 +5329,15 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       const n = Math.max(3, 2 * Math.round((Hw / 9 - 1) / 2) + 1), hz = Hw / n;
       const wB = Math.min(10, W * 0.18), wT = 7, wG = Math.min(7, Ls * 0.22);   // linguette: sotto, in cima ai fianchi, sul timpano
       const tabT = sp / ca;   // altezza delle linguette dei fianchi: a filo con la faccia di sopra del tetto sul bordo esterno
+      // capanna: facciata aperta fino all'architrave, restano due pilastri; le linguette sotto stanno nei pilastri
+      const open = !!st.aperta, postW = Math.max(5, W * 0.11), xo = W / 2 - sp - tol - postW, yo = Hw * 0.8;
+      const ftx = open ? (xo + W / 2 - sp - tol / 2) / 2 : W / 4, ftw = open ? Math.min(wB, postW - 0.6) : wB;
+      const zR0 = sp + Hw + Hr, zTop = (X) => zR0 + sp / ca - Math.abs(X) * Math.tan(th);   // faccia di sopra del tetto
+      // camino a cavallo del colmo: quattro pezzi a scorrimento come le pareti, linguette dei fianchi nelle falde
+      const cam = pick(p.camino, st.camino || (style === 'baita' ? 'si' : 'no')), camOn = cam === 'si' || cam === 'fumo';
+      const cw = Math.max(9, Math.min(16, W * 0.22)), cd = Math.max(8, Math.min(14, Dp * 0.2)), cEar = 1.8;
+      const cxs = cw / 2 - sp / 2, cyc = Dp * 0.16, cTop = zTop(0) + Math.max(8, Math.min(18, Hr * 0.42));
+      const cTabW = Math.max(3, Math.min(5, cd - 2 * sp - 2));
 
       // ===== pareti (u verso destra di chi guarda, v in alto, v = 0 sulla base) =====
       function wallOutline(Wd, gable) {
@@ -5318,7 +5359,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         if (gable) list.push(P2([[-Wd / 2, Hw - 0.01], [Wd / 2, Hw - 0.01], [0, Hw + Hr]]));
         return U(list);
       }
-      const bottomTabs = (Wd) => U([-1, 1].map(s => RECT(s * Wd / 4 - wB / 2, -sp, s * Wd / 4 + wB / 2, 0.01)));
+      const bottomTabs = (Wd, front) => U([-1, 1].map(s => front ? RECT(s * ftx - ftw / 2, -sp, s * ftx + ftw / 2, 0.01) : RECT(s * Wd / 4 - wB / 2, -sp, s * Wd / 4 + wB / 2, 0.01)));
       // linguette in cima al timpano, a metà di ogni falda, perpendicolari al tetto
       function gableTabs() {
         const out = [];
@@ -5347,6 +5388,33 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
 
       const pieces = [];
       const T = H.decor || {};
+      const signTxt = () => { const t = String(p.insegna ?? '').trim(); return t || (style === 'babbo' ? 'Polo Nord' : ''); };
+      function signAt(F, b) {
+        const sg = RECT(b.x0, b.y0, b.x1, b.y1);
+        F.decor.push(D(sg, OFF(sg, -1.2, 'Miter')));
+        const txt = signTxt();
+        if (txt && T.textCS) {
+          const st = signText(txt, p.carattere || 'tondo', b.x1 - b.x0 - 4.4, b.y1 - b.y0 - 4, +p.ugello || 0.4);
+          if (st) {
+            const b2 = bounds(st.cs);
+            F.text = MV(st.cs, -(b2.x0 + b2.x1) / 2, (b.y0 + b.y1) / 2 - (b2.y0 + b2.y1) / 2);
+            if (st.lines > 1) notes.push('~Insegna su due righe per stare nel riquadro');
+            if (st.cap < 3.2) notes.push(`Insegna piccola (lettere di ${fmt(st.cap)} mm): ${st.bold ? 'i tratti sono stati ingrossati per stamparli, ' : ''}si legge meglio con meno lettere, con il carattere Tondo o con una casa più larga`);
+          }
+        }
+        F.keep.push(OFF(sg, 2));
+      }
+      // stella cometa sul colmo della capanna: asta, stella e coda (pezzo della facciata)
+      let comet = null;
+      if (open) {
+        const R0 = Math.max(4.5, Math.min(8, W * 0.1)), apex = Hw + Hr, cyS = apex + Math.max(5, R0 * 1.1) + R0 * 0.6;
+        const stc = star(0, cyS, R0);
+        // coda: due fasce che si assottigliano, abbastanza larghe da stamparle e da tenerci il colore sopra
+        const tail = U([P2([[R0 * 0.2, cyS + R0 * 0.55], [R0 * 0.2, cyS - R0 * 0.25], [R0 * 3.2, cyS - R0 * 0.55], [R0 * 3.3, cyS - R0 * 0.2]]),
+          P2([[R0 * 0.1, cyS - R0 * 0.2], [R0 * 0.3, cyS - R0 * 0.8], [R0 * 2.5, cyS - R0 * 1.55], [R0 * 2.6, cyS - R0 * 1.2]])]);
+        const shape = U([stc, tail]);
+        comet = { base: U([shape, RECT(-1.3, apex - 2, 1.3, cyS - R0 * 0.3)]), decor: clean(OFF(shape, -0.7, 'Miter'), 0.8), top: cyS + R0 };
+      }
       function wallPiece(name, which) {
         const gable = which !== 'side', Wd = gable ? W : Dp, F = newFace(), R = rng(seed + which.length * 31);
         let outline = wallOutline(Wd, gable);
@@ -5354,7 +5422,21 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         // ---- aperture per stile ----
         const winH = (r) => Hw * r;
         if (which === 'front') {
-          if (style === 'zenzero') {
+          if (style === 'capanna') {
+            // apertura con le due mensole in alto; architrave e pilastri disegnati
+            const kb = Math.min(xo * 0.3, Hw * 0.16);
+            const hole = D(RECT(-xo, -1, xo, yo), U([P2([[-xo - 0.01, yo - kb], [-xo - 0.01, yo + 0.01], [-xo + kb, yo + 0.01]]), P2([[xo + 0.01, yo - kb], [xo + 0.01, yo + 0.01], [xo - kb, yo + 0.01]])]));
+            outline = D(outline, hole);
+            F.decor.push(D(I(OFF(hole, 2.4, 'Miter'), RECT(-W, 0, W, yo + 3)), OFF(hole, 0.9, 'Miter')));
+            F.keep.push(RECT(-xo - 2, 0, xo + 2, yo + 3.5));
+          } else if (style === 'babbo') {
+            barnDoor(F, 0, W * 0.38, Hw * 0.6);
+            for (const s of [-1, 1]) windowAt(F, 'tonda', s * W * 0.34, Hw * 0.3, W * 0.13, W * 0.13, holed);
+            // cartello col nome appeso sotto il timpano
+            const sh = Math.max(8, Math.min(13, Hw * 0.26)), y0 = Hw - sh * 0.55, y1 = y0 + sh;
+            const dS = (snow ? bw : 0) * ca + 1.4, half = Math.min((Hw + Hr - y1) / Math.tan(th) - dS / sa, W / 2 - sp - 3.5);
+            if (half > 8) signAt(F, { x0: -half, x1: half, y0, y1 });
+          } else if (style === 'zenzero') {
             doorAt(F, 'arco', 0, W * 0.26, Hw * 0.58, { heart: holed });
             for (const s of [-1, 1]) windowAt(F, 'arco', s * W * 0.3, Hw * 0.3, W * 0.17, winH(0.42), holed);
           } else if (style === 'baita') {
@@ -5373,39 +5455,37 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
             for (const s of [-1, 1]) windowAt(F, 'quadra', s * W * 0.3, Hw * 0.3, W * 0.13, winH(0.42), holed);
           }
         } else if (which === 'back') {
-          if (style === 'chiesa') windowAt(F, 'acuta', 0, Hw * 0.28, W * 0.12, winH(0.44), holed);
+          if (style === 'capanna') windowAt(F, 'quadra', 0, Hw * 0.4, W * 0.16, winH(0.26), holed);
+          else if (style === 'chiesa') windowAt(F, 'acuta', 0, Hw * 0.28, W * 0.12, winH(0.44), holed);
           else for (const s of [-1, 1]) windowAt(F, style === 'zenzero' ? 'arco' : style === 'chiesa' ? 'acuta' : 'quadra', s * W * 0.24, Hw * 0.32, W * 0.16, winH(style === 'nordica' ? 0.42 : 0.36), holed, { shutters: style === 'baita' });
         } else {
-          if (style === 'chiesa') for (const k of [-1, 0, 1]) windowAt(F, 'acuta', k * Dp * 0.27, Hw * 0.24, Math.min(Dp * 0.1, 8), winH(0.52), holed);
+          if (style === 'capanna') windowAt(F, 'quadra', 0, Hw * 0.42, Dp * 0.16, winH(0.24), holed);
+          else if (style === 'babbo') for (const s of [-1, 1]) windowAt(F, 'quadra', s * Dp * 0.24, Hw * 0.32, Dp * 0.15, winH(0.36), holed, { shutters: true });
+          else if (style === 'chiesa') for (const k of [-1, 0, 1]) windowAt(F, 'acuta', k * Dp * 0.27, Hw * 0.24, Math.min(Dp * 0.1, 8), winH(0.52), holed);
           else if (style === 'bottega') windowAt(F, 'quadra', 0, Hw * 0.34, Dp * 0.18, winH(0.32), holed);
           else for (const s of [-1, 1]) windowAt(F, style === 'zenzero' ? 'arco' : 'quadra', s * Dp * 0.24, Hw * (style === 'baita' ? 0.36 : 0.3), Dp * (style === 'baita' ? 0.13 : 0.17), winH(style === 'baita' ? 0.3 : 0.4), holed, { shutters: style === 'baita' });
         }
         // ---- timpano ----
         if (gable) {
-          const s0 = Math.min(Hr * 0.5, W * 0.3), cy = Hw + Hr * 0.36;
+          // il cerchio più grande che sta nel timpano: sotto la fascia di neve delle falde, sopra porte e finestre
+          const apex = Hw + Hr, kb = U(F.keep), yb = kb ? Math.max(Hw * 0.55, bounds(kb).y1) : Hw * 0.55;
+          const dS = (snow ? bw : 0) * ca + 1.4;
+          const rFit = ((apex - yb) * ca - dS) / (1 + ca);
+          const s0 = Math.min(ORN_S(rFit), W * 0.26, Hr * 0.75), cy = apex - (ORN_R(s0) + dS) / ca;
+          const kindHere = which === 'back' ? ornB : orn;
+          if (kindHere !== 'nessuno' && s0 < ORN_MIN && !(which === 'front' && (ext || st.cartello)))
+            notes.push(`~Nel timpano ${which === 'back' ? 'del retro ' : ''}non c'è posto per l'ornamento: allarga la casa o aumenta la pendenza del tetto`);
           if (which === 'front' && ext === 'torre') {
-            ornament(F, orn, 0, Hw + Hr * 0.3, Math.min(s0, tower.Tw * 0.62), holed);
+            ornament(F, orn, 0, Hw + Hr * 0.3, Math.min(Hr * 0.5, W * 0.3, tower.Tw * 0.62), holed);
             // cella campanaria: arco traforato nella torre, sopra il colmo
             const bh = (tower.vT - Hw - Hr) * 0.72, bwd = Math.min(tower.Tw * 0.5, bh * 0.7);
             windowAt(F, 'arco', 0, Hw + Hr + 1.2, bwd, bh, holed);
             F.decor.push(star(0, tower.apex + 4.3, 0.01));
           } else if (which === 'front' && ext === 'insegna') {
             // insegna con la scritta
-            const sg = RECT(sign.x0, sign.y0, sign.x1, sign.y1);
-            F.decor.push(D(sg, OFF(sg, -1.2, 'Miter')));
-            const txt = String(p.insegna || '').trim();
-            if (txt && T.textCS) {
-              const st = signText(txt, p.carattere || 'tondo', sign.x1 - sign.x0 - 4.4, sign.y1 - sign.y0 - 4, +p.ugello || 0.4);
-              if (st) {
-                const b2 = bounds(st.cs);
-                F.text = MV(st.cs, -(b2.x0 + b2.x1) / 2, (sign.y0 + sign.y1) / 2 - (b2.y0 + b2.y1) / 2);
-                if (st.lines > 1) notes.push('~Insegna su due righe per stare nel riquadro');
-                if (st.cap < 3.2) notes.push(`Insegna piccola (lettere di ${fmt(st.cap)} mm): ${st.bold ? 'i tratti sono stati ingrossati per stamparli, ' : ''}si legge meglio con meno lettere, con il carattere Tondo o con una casa più larga`);
-              }
-            }
-            F.keep.push(OFF(sg, 2));
+            signAt(F, sign);
             if (W / 2 - sign.x1 > 7.5) for (const s of [-1, 1]) F.decor.push(star(s * (sign.x1 + (W / 2 - sign.x1) / 2 + 0.5), (sign.y0 + sign.y1) / 2, Math.min(4.5, (W / 2 - sign.x1) / 2 - 1.5)));
-          } else ornament(F, which === 'back' ? ornB : orn, 0, cy, s0, holed);
+          } else ornament(F, kindHere, 0, cy, s0, holed);
         }
         // ---- muri ----
         const safe = OFF(outline, -(sp > 1 ? 0.9 : 0.6), 'Miter');
@@ -5421,7 +5501,13 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         // ---- neve sui bordi in alto e cumuli ----
         if (snow) {
           const top = gable ? outline : null;
-          if (top) F.decor.push(icing(D(top, RECT(-Wd, -50, Wd, Hw - 0.5)) || top, bw, seed + 101, st.neve));
+          if (top) {
+            const tg = D(top, RECT(-Wd, -50, Wd, Hw - 0.5)) || top;
+            let ice = icing(tg, bw, seed + 101, st.neve);
+            // le gocce non colano sull'ornamento: resta solo la fascia di neve lungo le falde
+            if (F.ornKeep) ice = U([D(ice, F.ornKeep), I(ice, D(tg, MV(tg, 0, -bw)))]);
+            F.decor.push(ice);
+          }
           if (st.drifts) F.decor.push(D(drifts(-Wd / 2, Wd / 2, Math.min(6, Hw * 0.12), seed + 7), F.door ? OFF(F.door, 0.6) : null));
         }
         // ---- sparsi ----
@@ -5434,6 +5520,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         let holes = U(F.holes);
         if (holes) holes = I(holes, OFF(outline, -1.2, 'Miter'));
         let base = D(outline, holes);
+        if (which === 'front' && comet) base = U([base, comet.base]);
         let decor = U(F.decor);
         if (grooves) decor = D(decor, D(grooves, OFF(keepAll, 0)));
         decor = I(decor, OFF(base, -0.25));
@@ -5442,7 +5529,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         decor = clean(decor, 0.8);
         // la scritta dell'insegna non passa dalla pulizia: è già ingrossata quanto serve (signText)
         if (F.text) decor = U([D(decor, OFF(F.text, 0.6)), I(F.text, OFF(base, -0.25))]);
-        const tabs = U([bottomTabs(Wd), which === 'side' ? sideTopTabs() : (which === 'back' || frontCovered) ? gableTabs() : null]);
+        if (which === 'front' && comet) decor = U([decor, comet.decor]);
+        const tabs = U([bottomTabs(Wd, which === 'front'), which === 'side' ? sideTopTabs() : (which === 'back' || frontCovered) ? gableTabs() : null]);
         base = U([base, tabs]);
         return { name, base, decor, kind: which };
       }
@@ -5462,6 +5550,10 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         const planes = [[Dp / 2 - sp, Dp / 2]];
         if (frontCovered) planes.push([-Dp / 2, -Dp / 2 + sp]);
         for (const [a, b] of planes) slots.push(RECT(sg - wG / 2 - sgap, a - sgap, sg + wG / 2 + sgap, b + sgap));
+        // asole delle linguette del camino, vicino al colmo
+        if (camOn) slots.push(RECT((cxs - sp / 2 - sgap - sp * sa) / ca - 0.1, cyc - cTabW / 2 - sgap, (cxs + sp / 2 + sgap) / ca + 0.1, cyc + cTabW / 2 + sgap));
+        // tacca sul colmo dove passa l'asta della stella cometa
+        if (comet) slots.push(RECT(-1, -Dp / 2 - lay - sgap - 0.2, (1.3 + sgap) / ca + sp * sa + 0.3, -Dp / 2 + sp + sgap));
         const slotCS = U(slots);
         // ghiaccioli sulla gronda
         let icicles = null;
@@ -5484,6 +5576,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         if (snow && tetto !== 'neve') decor = U([decor, RECT(Lr - bw, tF, Lr + 10, tB), RECT(0, tF, 2.2, tB)]);
         if (snow) decor = U([decor, icicles]);
         decor = D(decor, OFF(slotCS, 1.3, 'Miter'));
+        // sotto il camino il tetto resta liscio: i pezzi del camino appoggiano sulla falda
+        if (camOn) decor = D(decor, RECT(-1, cyc - cd / 2 - cEar - 0.6, (cw / 2 + cEar + 0.6) / ca + sp * sa, cyc + cd / 2 + cEar + 0.6));
         decor = I(decor, OFF(out, -0.25, 'Miter'));
         decor = I(decor, U([safe, icicles ? OFF(icicles, -0.3) : null, RECT(Lr - 1, tF + 0.9, Lr + 10, tB - 0.9)]));
         decor = clean(decor, 0.8);
@@ -5491,19 +5585,60 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       }
       const roofR = roofPiece();
 
+      // ===== camino: davanti e dietro col taglio a V del tetto, fianchi con la linguetta; v = z - zc0 =====
+      let chim = null;
+      if (camOn) {
+        const hw = cw / 2 + cEar, zc0 = zTop(hw) - 0.01, vT = cTop - zc0, zs = zTop(cxs - sp / 2);
+        const mid = (zs + cTop) / 2 - zc0;
+        const brick = (x0, x1, y0, y1) => {
+          const out = [];
+          for (let i = 0, y = y0; y < y1; i++, y += 2.7) for (let x = x0 - 4 + (i % 2) * 2; x < x1; x += 4) out.push(RECT(x + 0.35, y + 0.35, x + 3.65, y + 2.35));
+          return U(out);
+        };
+        const snowCap = (x0, x1) => { const nb = Math.max(2, Math.round((x1 - x0) / 3)), out = [RECT(x0, vT - 1.6, x1, vT + 0.3)]; for (let k = 0; k < nb; k++) out.push(C2(x0 + (k + 0.5) * (x1 - x0) / nb, vT + 0.2, 1.5, 20)); return U(out); };
+        // davanti e dietro: fessure dal basso nei punti dove passano i fianchi
+        const slotsF = U([-1, 1].map(s => RECT(s * cxs - (sp + tol) / 2, -5, s * cxs + (sp + tol) / 2, mid + tol / 2)));
+        const frontBody = (smoke) => {
+          let o = U([P2([[-hw, zTop(hw) - zc0], [0, zTop(0) - zc0], [hw, zTop(hw) - zc0], [hw, vT], [-hw, vT]]), snow ? snowCap(-hw, hw) : null]);
+          let puff = null;
+          if (smoke) {
+            const r0 = Math.max(2.2, cw * 0.2);
+            puff = U([C2(cw * 0.05, vT + r0 * 0.9, r0), C2(cw * 0.05 + r0 * 1.1, vT + r0 * 2.2, r0 * 1.15), C2(cw * 0.05 + r0 * 2.5, vT + r0 * 3.1, r0 * 1.3), C2(cw * 0.05 + r0 * 0.9, vT + r0 * 3.4, r0 * 0.85)]);
+            o = U([o, puff]);
+          }
+          o = D(o, slotsF);
+          const free = U([-1, 1].map(s => RECT(s * cxs - (sp + tol) / 2 - 0.7, -10, s * cxs + (sp + tol) / 2 + 0.7, vT + 0.5)));
+          let dec = U([D(brick(-hw, hw, zTop(0) - zc0 - 4, vT - 2.2), RECT(-hw, vT - 2.4, hw, vT - 1.6)), snow ? snowCap(-hw, hw) : null, puff ? OFF(puff, -0.7) : null]);
+          dec = clean(D(I(dec, OFF(o, -0.5, 'Miter')), free), 0.8);
+          return { base: o, decor: dec };
+        };
+        // fianchi: fondo dritto alla quota del tetto sotto la faccia interna, fessure dall'alto, linguetta nella falda
+        const hd = cd / 2 + cEar, v0 = zs - zc0, tabBot = zR0 - (cxs + sp / 2) * Math.tan(th) - 0.4 - zc0;
+        const slotsS = U([-1, 1].map(s => RECT(s * (cd / 2 - sp / 2) - (sp + tol) / 2, mid - tol / 2, s * (cd / 2 - sp / 2) + (sp + tol) / 2, vT + 5)));
+        let sideO = U([RECT(-hd, v0, hd, vT), snow ? snowCap(-hd, hd) : null]);
+        sideO = D(sideO, slotsS);
+        const freeS = U([-1, 1].map(s => RECT(s * (cd / 2 - sp / 2) - (sp + tol) / 2 - 0.7, -10, s * (cd / 2 - sp / 2) + (sp + tol) / 2 + 0.7, vT + 5)));
+        const sideDec = clean(D(I(U([D(brick(-hd, hd, v0, vT - 2.2), RECT(-hd, vT - 2.4, hd, vT - 1.6)), snow ? snowCap(-hd, hd) : null]), OFF(sideO, -0.5, 'Miter')), freeS), 0.8);
+        sideO = U([sideO, RECT(-cTabW / 2, tabBot, cTabW / 2, v0 + 0.01)]);
+        chim = { front: frontBody(cam === 'fumo'), back: frontBody(false), side: { base: sideO, decor: sideDec }, zc0, top: cTop + (cam === 'fumo' ? Math.max(2.2, cw * 0.2) * 4.5 : 2) };
+      }
+
       // ===== base =====
       const nT = Math.max(0, Math.min(2, p.alberi | 0)), snowman = !!p.pupazzo, gift = !!p.regalo;
       const hT = Math.max(18, Math.min(Hw * 0.95, 70)), twT = hT * 0.62;
       // alberi fuori dalla gronda; pupazzo e regalo davanti alle teste sporgenti dei fianchi
       const tGap = Math.max(3, ovE * ca + 1);
-      const mx = nT ? tGap + twT + 4 : Math.max(6, eC + 3), mf = snowman || gift ? Math.max(14, Hw * 0.3, 2 * (eC + sp) + 6) : Math.max(6, eC + 3), mb = Math.max(6, eC + 3);
+      const fence = !!p.staccionata, lamp = !!p.lampione;
+      const mx = nT ? tGap + twT + 4 : Math.max(6, eC + 3), mf0 = snowman || gift ? Math.max(14, Hw * 0.3, 2 * (eC + sp) + 6) : Math.max(6, eC + 3), mb = Math.max(6, eC + 3);
+      // staccionata e lampione in una fila sul bordo davanti, col cancello aperto sul vialetto
+      const mf = fence || lamp ? mf0 + 9 : mf0, yRow = -Dp / 2 - mf + 4.5;
       const bx0 = -W / 2 - mx, bx1 = W / 2 + mx, by0 = -Dp / 2 - mf, by1 = Dp / 2 + mb;
       const accs = [];   // accessori: { name, base, decor, x, y }
       const houseFoot = RECT(-W / 2 - eC - 0.01, -Dp / 2 - eC - 0.01, W / 2 + eC + 0.01, Dp / 2 + eC + 0.01);
       const baseSlots = [];
       const slotRect = (x0, y0, x1, y1) => RECT(x0 - tol / 2, y0 - tol / 2, x1 + tol / 2, y1 + tol / 2);
       for (const s of [-1, 1]) {
-        baseSlots.push(slotRect(s * W / 4 - wB / 2, -Dp / 2, s * W / 4 + wB / 2, -Dp / 2 + sp));
+        baseSlots.push(slotRect(s * ftx - ftw / 2, -Dp / 2, s * ftx + ftw / 2, -Dp / 2 + sp));
         baseSlots.push(slotRect(s * W / 4 - wB / 2, Dp / 2 - sp, s * W / 4 + wB / 2, Dp / 2));
         baseSlots.push(slotRect(W / 2 - sp, s * Dp / 4 - wB / 2, W / 2, s * Dp / 4 + wB / 2));
         baseSlots.push(slotRect(-W / 2, s * Dp / 4 - wB / 2, -W / 2 + sp, s * Dp / 4 + wB / 2));
@@ -5564,9 +5699,39 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         }
       }
       const hS = Math.max(16, Math.min(Hw * 0.55, 40));
-      if (snowman) accs.push({ name: 'Pupazzo di neve', ...snowmanPiece(hS), x: W * 0.33, y: -Dp / 2 - mf / 2 });
-      if (gift) accs.push({ name: 'Pacco regalo', ...giftPiece(Math.max(11, Hw * 0.28)), x: -W * 0.33, y: -Dp / 2 - mf / 2 });
-      for (const a of accs) baseSlots.push(slotRect(a.x - a.tabW / 2, a.y - sp / 2, a.x + a.tabW / 2, a.y + sp / 2));
+      if (snowman) accs.push({ name: 'Pupazzo di neve', ...snowmanPiece(hS), x: W * 0.33, y: -Dp / 2 - mf0 / 2 });
+      if (gift) accs.push({ name: 'Pacco regalo', ...giftPiece(Math.max(11, Hw * 0.28)), x: -W * 0.33, y: -Dp / 2 - mf0 / 2 });
+      // staccionata: paletti a punta con due traverse, bianca col bordo del colore del pezzo
+      function fencePiece(L, h) {
+        const pw = 2.6, n = Math.max(2, Math.round((L - pw) / 4) + 1), stepP = (L - pw) / (n - 1), out = [];
+        for (let k = 0; k < n; k++) { const x = -L / 2 + pw / 2 + k * stepP; out.push(P2([[x - pw / 2, 0], [x + pw / 2, 0], [x + pw / 2, h - pw / 2], [x, h], [x - pw / 2, h - pw / 2]])); }
+        out.push(RECT(-L / 2, h * 0.22, L / 2, h * 0.22 + 2), RECT(-L / 2, h * 0.6, L / 2, h * 0.6 + 2));
+        const body = U(out), tw = Math.min(5, L * 0.18), tabs = L > 22 ? [[-L * 0.3, tw], [L * 0.3, tw]] : [[0, tw]];
+        const base = U([body, ...tabs.map(([dx, w]) => RECT(dx - w / 2, -sp, dx + w / 2, 0.01))]);
+        return { base, decor: clean(OFF(body, -0.55, 'Miter'), 0.8), tabW: L, tabs };
+      }
+      // lampione a bastoncino di zucchero: asta a strisce, lanterna col vetro chiaro, cappello innevato
+      function lampPiece(h) {
+        const pw = 2.8, hp = h * 0.74, lw = Math.max(6, h * 0.2), lh = Math.max(7, h * 0.17);
+        const foot = P2([[-3.8, 0], [3.8, 0], [2.2, 3], [-2.2, 3]]), post = RECT(-pw / 2, 2.9, pw / 2, hp + 0.1);
+        const lant = P2([[-lw * 0.36, hp], [lw * 0.36, hp], [lw / 2, hp + lh], [-lw / 2, hp + lh]]);
+        const cap = P2([[-lw / 2 - 1.4, hp + lh - 0.01], [lw / 2 + 1.4, hp + lh - 0.01], [0, hp + lh + lw * 0.45]]), knob = C2(0, hp + lh + lw * 0.45 + 0.6, 1.3, 16);
+        const body = U([foot, post, lant, cap, knob, RECT(-lw * 0.42, hp - 1.2, lw * 0.42, hp + 0.01)]);
+        const stripes = [];
+        for (let y = 4; y < hp; y += 3.4) stripes.push(P2([[-pw, y], [-pw, y + 1.3], [pw, y + 1.3 + pw * 0.8], [pw, y + pw * 0.8]]));
+        const glass = OFF(lant, -1.2, 'Miter');
+        const decor = clean(U([I(U(stripes), RECT(-pw / 2 + 0.01, 3.5, pw / 2 - 0.01, hp - 1.5)), glass, snow ? I(OFF(cap, -0.5), RECT(-lw, hp + lh + 1, lw, hp + lh + lw)) : null]), 0.8);
+        return { base: U([body, RECT(-2, -sp, 2, 0.01)]), decor, tabW: 4 };
+      }
+      const gateH = 5.5, lampX = -(gateH + 3.5);
+      if (lamp) accs.push({ name: 'Lampione', ...lampPiece(Math.max(22, Math.min(48, Hw * 0.75))), x: lampX, y: yRow });
+      if (fence) {
+        const fh = Math.max(8, Math.min(14, Hw * 0.28));
+        const xL0 = bx0 + 4, xL1 = lamp ? lampX - 4.8 : -gateH, xR0 = gateH, xR1 = bx1 - 4;
+        if (xL1 - xL0 >= 10) accs.push({ name: 'Staccionata sinistra', ...fencePiece(xL1 - xL0, fh), x: (xL0 + xL1) / 2, y: yRow });
+        if (xR1 - xR0 >= 10) accs.push({ name: 'Staccionata destra', ...fencePiece(xR1 - xR0, fh), x: (xR0 + xR1) / 2, y: yRow });
+      }
+      for (const a of accs) for (const [dx, w] of a.tabs || [[0, a.tabW]]) baseSlots.push(slotRect(a.x + dx - w / 2, a.y - sp / 2, a.x + dx + w / 2, a.y + sp / 2));
       const baseOut = OFF(OFF(RECT(bx0, by0, bx1, by1), -4), 4);
       const baseSlotCS = U(baseSlots);
       let baseCS = D(baseOut, baseSlotCS);
@@ -5620,6 +5785,12 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         { name: 'Falda sinistra', base: MIRY(roofR.base), decor: MIRY(roofR.decor), place: [(m) => placeRoof(m, true)] },
         { name: 'Base', base: baseCS, decor: baseDecor, place: [(m) => m], flatOnBed: true },
       ];
+      if (chim) {
+        const placeC = (m, half, az) => reg(reg(reg(reg(rotX(m).translate([0, -half + sp, 0])).rotate([0, 0, az])).translate([0, cyc, chim.zc0])));
+        list.push({ name: 'Camino davanti', base: chim.front.base, decor: chim.front.decor, place: [(m) => placeC(m, cd / 2, 0)] },
+          { name: 'Camino dietro', base: chim.back.base, decor: chim.back.decor, place: [(m) => placeC(m, cd / 2, 180)] },
+          { name: 'Camino fianco', count: 2, base: chim.side.base, decor: chim.side.decor, place: [(m) => placeC(m, cw / 2, 90), (m) => placeC(m, cw / 2, -90)] });
+      }
       for (const a of accs) list.push({ name: a.name, base: a.base, decor: a.decor, place: [(m) => placeAcc(m, a.x, a.y)] });
       // i fianchi sono due pezzi uguali: nella cartolina ce ne sono due
       const flatList = [];
@@ -5649,15 +5820,16 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       }
 
       // ===== informazioni =====
-      const Htot = Hw + Hr + (tower ? tower.apex + 8 - Hw - Hr : sign ? sign.vF + W * 0.2 - Hw - Hr : 0) + sp;
+      const Htot = Math.max(Hw + Hr + (tower ? tower.apex + 8 - Hw - Hr : sign ? sign.vF + W * 0.2 - Hw - Hr : 0) + sp, comet ? comet.top + sp : 0, chim ? chim.top : 0);
       info.push(['Casa', `${NAMES[style]}: ${fmt(W)} × ${fmt(Dp)} mm, alta ${fmt(Htot)} mm, tetto a ${fmt(pitch)}°`]);
       info.push(['Base', `${fmt(bx1 - bx0)} × ${fmt(by1 - by0)} mm`]);
-      info.push(['Pezzi', `${flatList.length}: facciata, retro, 2 fianchi, 2 falde, base${accs.length ? ', ' + accs.map(a => a.name.toLowerCase()).join(', ') : ''}`]);
+      info.push(['Pezzi', `${flatList.length}: facciata, retro, 2 fianchi, 2 falde, base${chim ? ', camino (4 pezzi)' : ''}${accs.length ? ', ' + accs.map(a => a.name.toLowerCase()).join(', ') : ''}`]);
+      if (open) info.push(['Capanna', `apertura larga ${fmt(2 * xo)} mm e alta ${fmt(yo)} mm: dentro ci stanno statuine alte fino a ${fmt(Math.floor(yo - 2))} mm, profonde ${fmt(Math.floor(Dp - 2 * sp - 2))} mm`]);
       if (telaio) info.push(['Cartolina', cards.map((c, i) => `${cards.length > 1 ? `n. ${i + 1}: ` : ''}${fmt(c.w)} × ${fmt(c.h)} mm`).join(' · ') + `, spessa ${fmt(sp)} mm + ${fmt(lay)} mm di colore`]);
       info.push(['Stampante a un colore', `cambio filamento a ${fmt(sp)} mm → colore 2 (le decorazioni)`]);
       info.push(['Canali', telaio ? `larghi ${fmt(gW)} mm e alti ${fmt(gH)} mm: si spezzano con le dita, rifinisci con una lima o un tronchesino` : 'niente telaio: i pezzi sono sciolti']);
       info.push(['Incastri', `${slide ? `angoli a scorrimento (le pareti si incrociano e sporgono di ${fmt(eC)} mm)` : `angoli a pettine (${n} denti)`}, linguette nella base e nelle asole del tetto; gioco ${fmt(gl)} mm per lato. Prima stampa la prova incastri`]);
-      info.push(['Montaggio', `1) facciata e retro nelle fessure della base, 2) i fianchi ${slide ? 'calati dall\'alto nelle fessure di facciata e retro' : 'tra i denti'}, 3) le falde sulle linguette, 4) alberi, pupazzo e regalo nelle loro fessure`]);
+      info.push(['Montaggio', `1) facciata e retro nelle fessure della base, 2) i fianchi ${slide ? 'calati dall\'alto nelle fessure di facciata e retro' : 'tra i denti'}, 3) le falde sulle linguette, ${chim ? '4) il camino: i fianchi in piedi, davanti e dietro calati dall\'alto nelle loro fessure, poi a cavallo del colmo con le linguette nelle asole delle falde, 5' : '4'}) ${accs.length ? accs.map(a => a.name.replace(/ \d$| (sinistra|destra)$/, '').toLowerCase()).filter((x, i, a) => a.indexOf(x) === i).join(', ') : 'gli accessori'} nelle loro fessure`]);
       if (holed) info.push(['Luce', W - 2 * sp >= 40 && Dp - 2 * sp >= 40 ? 'dentro ci sta un lumino LED da 38 mm: le finestre si illuminano' : 'per un lumino LED da 38 mm servono almeno 44 mm di larghezza e profondità']);
       if (lay < 0.4) notes.push('~Strato colorato sotto 0,4 mm: con colori chiari su scuri si vede il colore sotto');
       if (sp < 1.4) notes.push('Pezzi sotto 1,4 mm di spessore: gli incastri sono delicati, meglio 1,6 mm');
@@ -10163,9 +10335,10 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     casetta: {
       label: 'Casetta',
       params: [
-        { sec: 'Casa', id: 'stile', label: 'Casa', type: 'select', def: 'zenzero', options: [['zenzero', 'Casetta di pan di zenzero'], ['baita', 'Baita di montagna'], ['chiesa', 'Chiesetta con campanile'], ['bottega', 'Bottega con insegna'], ['nordica', 'Casa nordica']],
-          help: 'Un kit da montare: tutti i pezzi su una cartolina piatta, come le stampate dei modellini. Si staccano e si incastrano senza colla.' },
-        { sec: 'Casa', id: 'insegna', label: 'Insegna', type: 'text', def: 'Dolci', placeholder: 'es. Panetteria', show: p => p.stile === 'bottega' },
+        { sec: 'Casa', id: 'stile', label: 'Casa', type: 'select', def: 'zenzero', options: [['zenzero', 'Casetta di pan di zenzero'], ['baita', 'Baita di montagna'], ['chiesa', 'Chiesetta con campanile'], ['bottega', 'Bottega con insegna'], ['nordica', 'Casa nordica'], ['capanna', 'Capanna del presepe'], ['babbo', 'Casa di Babbo Natale']],
+          help: 'Un kit da montare: tutti i pezzi su una cartolina piatta, come le stampate dei modellini. Si staccano e si incastrano senza colla. La capanna ha la facciata aperta per le statuine.',
+          onSet: (k, v) => { const t = String(v.insegna || '').trim(); return k === 'babbo' && (!t || t === 'Dolci') ? { insegna: 'Polo Nord' } : k === 'bottega' && (!t || t === 'Polo Nord') ? { insegna: 'Dolci' } : null; } },
+        { sec: 'Casa', id: 'insegna', label: 'Insegna', type: 'text', def: 'Dolci', placeholder: 'es. Panetteria', show: p => p.stile === 'bottega' || p.stile === 'babbo', help: 'Nella casa di Babbo Natale è il cartello sopra il portone.' },
         { sec: 'Casa', id: 'variante', label: 'Variante', type: 'int', min: 1, max: 99, def: 1, help: 'Cambia la neve che cola, i fiocchi sparsi e i sassi del vialetto.' },
         { sec: 'Misure', id: 'larghezza', label: 'Larghezza', type: 'num', min: 30, max: 120, step: 1, def: 50, unit: 'mm', help: 'La facciata.' },
         { sec: 'Misure', id: 'profondita', label: 'Profondità', type: 'num', min: 30, max: 120, step: 1, def: 44, unit: 'mm', help: 'I fianchi. Per un lumino LED da 38 mm dentro servono almeno 44 mm di larghezza e di profondità.' },
@@ -10174,12 +10347,15 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         { sec: 'Decorazioni', id: 'tetto', label: 'Tetto', type: 'select', def: 'auto', options: [['auto', 'Come la casa'], ['mattoni', 'Mattoncini'], ['tegole', 'Tegole a scaglie'], ['assi', 'Scandole di legno'], ['neve', 'Coperto di neve'], ['liscio', 'Liscio']] },
         { sec: 'Decorazioni', id: 'pareti', label: 'Pareti', type: 'select', def: 'auto', options: [['auto', 'Come la casa'], ['liscio', 'Lisce'], ['assi', 'Assi di legno'], ['mattoni', 'Mattoni in basso'], ['pietra', 'Pietre agli angoli']] },
         { sec: 'Decorazioni', id: 'ornamento', label: 'Nel timpano', type: 'select', def: 'auto', options: [['auto', 'Come la casa'], ['cuore', 'Cuore traforato'], ['stella', 'Stella traforata'], ['tondo', 'Finestra tonda'], ['rosone', 'Rosone'], ['fiocco', 'Fiocco di neve'], ['ghirlanda', 'Ghirlanda'], ['nessuno', 'Niente']] },
+        { sec: 'Decorazioni', id: 'camino', label: 'Camino', type: 'select', def: 'auto', options: [['auto', 'Come la casa'], ['si', 'Sì'], ['fumo', 'Sì, che fuma'], ['no', 'No']], help: 'Quattro pezzetti a incastro che stanno a cavallo del colmo, con le linguette nelle falde. Come la casa: c\'è nella baita e nella casa di Babbo Natale.' },
         { sec: 'Decorazioni', id: 'sparsi', label: 'Sparsi sui muri', type: 'select', def: 'auto', options: [['auto', 'Come la casa'], ['fiocchi', 'Fiocchi di neve'], ['stelle', 'Stelline traforate'], ['cuori', 'Cuoricini'], ['nessuno', 'Niente']] },
         { sec: 'Decorazioni', id: 'neve', label: 'Neve sui bordi', type: 'bool', def: true, help: 'Glassa che cola dai timpani, ghiaccioli sulla gronda, bordo di neve sulla base.' },
         { sec: 'Decorazioni', id: 'finestre', label: 'Finestre', type: 'select', def: 'traforate', options: [['traforate', 'Traforate'], ['disegnate', 'Solo disegnate']], help: 'Traforate: con un lumino LED dentro si illuminano.' },
         { sec: 'Accessori', id: 'alberi', label: 'Alberi', type: 'int', min: 0, max: 2, def: 2, help: 'Ai lati della casa.' },
         { sec: 'Accessori', id: 'pupazzo', label: 'Pupazzo di neve', type: 'bool', def: true },
         { sec: 'Accessori', id: 'regalo', label: 'Pacco regalo', type: 'bool', def: true },
+        { sec: 'Accessori', id: 'staccionata', label: 'Staccionata', type: 'bool', def: false, help: 'Due pezzi sul bordo davanti, col cancello aperto sul vialetto. La base diventa un po\' più profonda.' },
+        { sec: 'Accessori', id: 'lampione', label: 'Lampione', type: 'bool', def: false, help: 'A strisce come un bastoncino di zucchero, accanto al vialetto.' },
         { sec: 'Spessori', id: 'spessore', label: 'Spessore pezzi', type: 'num', min: 1.2, max: 3, step: 0.2, def: 1.6, unit: 'mm', help: 'Senza lo strato colorato. Gli incastri sono fatti su questa misura.' },
         layerP({ sec: 'Spessori', id: 'strato', label: 'Strato colorato', min: 0.2, max: 1.2, def: 0.4, help: 'Lo strato delle decorazioni sopra i pezzi: multipli dell\'altezza dello strato (0,2 · 0,4 · 0,56…). Con una stampante a un colore cambi filamento lì.' }),
         { sec: 'Spessori', id: 'incastro', label: 'Incastro degli angoli', type: 'select', def: 'scorrimento', options: [['scorrimento', 'A scorrimento'], ['pettine', 'A pettine']], help: 'A scorrimento: fessure fino a metà parete, le pareti si incrociano e sporgono un poco agli angoli. Robusto e facile da montare anche sottile. A pettine: angoli a filo con i denti, serve più precisione (almeno 1,6 mm).' },
