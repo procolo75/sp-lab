@@ -23,7 +23,7 @@
 
     // ================= STATO =================
     let model = null, cuts = [], result = null, selCut = -1, selPiece = -1, view = 'model', explode = 0.25, showPlanes = true;
-    let busy = false, searching = false, dirty = false, timer = null, gizmoMode = 'translate';
+    let busy = false, searching = false, dirty = false, timer = null, gizmoMode = 'translate', clickMode = false;
     const hist = new V.History(100);
     const snap = () => ({ S: { ...S }, cuts: cuts.map(c => ({ n: [...c.n], d: c.d, seed: c.seed ? [...c.seed] : null })), selCut });
     const remember = (key) => hist.push(snap(), key);
@@ -64,7 +64,7 @@
     R.byObject = ui.bool({ label: 'Dividi per oggetti', value: S.byObject, help: 'Ogni oggetto del file (per esempio cappello, sciarpa, corpo) diventa un pezzo a sé; poi i tagli contro i supporti lavorano su ognuno. Dove due oggetti si sovrappongono vince il più piccolo.', on: (v) => setS('byObject', v) });
     R.pref = ui.select({ label: 'Preferisci', value: S.pref, options: [['400', 'meno pezzi'], ['150', 'via di mezzo'], ['40', 'meno sbalzi']], on: (v) => setS('pref', v, false) });
     const btns = document.createElement('div'); btns.className = 'btnrow';
-    btns.innerHTML = '<button class="btn primary" type="button" data-cmd="cutPropose">Proponi i tagli</button><button class="btn" type="button" data-cmd="cutAdd">+ Taglio a mano</button>';
+    btns.innerHTML = '<button class="btn primary" type="button" data-cmd="cutPropose">Proponi i tagli</button><button class="btn" type="button" data-cmd="cutAdd">+ Taglio a mano</button><button class="btn" type="button" data-cmd="cutClick" id="cutClickBtn">✂ Taglio con un clic</button>';
     const cutsBox = document.createElement('div'); cutsBox.id = 'cuts';
     s3.rows.append(R.byObject, R.pref, btns, cutsBox);
     const resBox = document.createElement('div'); resBox.className = 'note'; resBox.textContent = 'Apri un modello per vedere i pezzi.';
@@ -130,7 +130,7 @@
             const c = centerOf(p.mesh), dir = [c[0] - model.center[0], c[1] - model.center[1], c[2] - model.center[2]];
             const off = dir.map(v => v * explode * 0.8);
             const m = new THREE.Mesh(geom(p.mesh, p.flags, pieceColor(i), off), pieceMat());
-            m.userData.piece = i; group.add(m); pieceObjs.push(m);
+            m.userData.piece = i; m.userData.off = off; group.add(m); pieceObjs.push(m);
           });
           const pinMat = new THREE.MeshStandardMaterial({ color: '#3a3f3d', roughness: 0.5 });
           for (const j of result.joints) for (const pin of j.pins) {
@@ -226,6 +226,7 @@
       if (!V.active('cut') || !down || dragging) return;
       const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]); down = null;
       if (moved > 4 || !model) return;
+      if (clickMode) { clickCut(e); return; }
       const h = pick(e);
       if (h.cut) { const i = planeObjs.indexOf(h.cut.object.parent); if (i >= 0) selectCut(i); return; }
       if (h.piece) { selPiece = h.piece.object.userData.piece ?? -1; markPiece(); return; }
@@ -234,6 +235,7 @@
     let hoverT = 0;
     V.dom.addEventListener('pointermove', (e) => {
       if (!V.active('cut') || dragging || e.buttons) return;
+      if (clickMode) { V.dom.style.cursor = 'crosshair'; return; }
       const now = performance.now(); if (now - hoverT < 40) return; hoverT = now;
       const h = pick(e), o = h.cut ? h.cut.object : h.piece ? h.piece.object : null;
       if (o === hover) return;
@@ -269,7 +271,7 @@
         const b = { min: r.stats.min, max: r.stats.max };
         model = { name: file.name, mesh: r.mesh, flags: r.flags, stats: r.stats, bmin: b.min, bmax: b.max,
           center: [0, 1, 2].map(k => (b.min[k] + b.max[k]) / 2), diag: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) };
-        cuts = []; result = null; selCut = -1; selPiece = -1; hist.clear(); showSettings();
+        cuts = []; result = null; selCut = -1; selPiece = -1; hist.clear(); showSettings(); setClickMode(false);
         const s = r.stats, dim = [0, 1, 2].map(k => fmt(s.max[k] - s.min[k], 1)).join(' × ');
         dz.innerHTML = `<b>${esc(file.name)}</b><br>clic per aprirne un altro`;
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
@@ -311,6 +313,37 @@
       cuts.push({ n: [0, 0, 1], d: model.center[2], seed: null }); selCut = cuts.length - 1;
       renderCuts(); render3D(false); changed();
     }
+    // taglio con un clic: il programma sceglie il piano più stretto che passa dal punto cliccato
+    function setClickMode(on) {
+      clickMode = on && !!model;
+      const b = pane.querySelector('#cutClickBtn'); if (b) b.classList.toggle('primary', clickMode);
+      V.dom.style.cursor = clickMode ? 'crosshair' : '';
+      if (clickMode) { if (view !== 'model') { view = 'model'; renderBar(); render3D(false); } tc && tc.detach(); V.setStatus('Clicca sul modello dove vuoi tagliare (alla base del cappello, sul collo…): scelgo io il taglio più stretto lì. Esc per finire.', 'ok'); }
+      V.refresh();
+    }
+    async function clickCut(e) {
+      if (busy) return;
+      const r = V.dom.getBoundingClientRect();
+      ptr.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(ptr, V.camera);
+      const hit = ray.intersectObjects(pieceObjs, false)[0];
+      if (!hit || !hit.face) { V.setStatus('Clicca proprio sul modello.', 'err'); return; }
+      const off = hit.object.userData.off || [0, 0, 0];
+      const p = [hit.point.x - off[0], hit.point.y - off[1], hit.point.z - off[2]], n = [hit.face.normal.x, hit.face.normal.y, hit.face.normal.z];
+      busy = true; V.refresh(); V.setStatus('Cerco il taglio più stretto in quel punto…', 'busy'); V.setProgress(0.02);
+      try {
+        const res = await V.call('cutAt', { p, n }, (q) => { if (q.frac != null) V.setProgress(q.frac); });
+        busy = false;
+        if (!res.cut) { V.setStatus('Lì non trovo un taglio: prova un punto un po\' più dentro la strozzatura.', 'err'); V.refresh(); return; }
+        remember(null);
+        cuts.push({ n: res.cut.n, d: res.cut.d, seed: res.cut.seed }); selCut = cuts.length - 1;
+        renderCuts(); render3D(false);
+        V.setStatus(`Taglio ${cuts.length}: sezione di ${fmt(res.cut.area / 100, 1)} cm². Puoi spostarlo o ruotarlo; clicca altrove per un altro taglio, Esc per finire.`, 'ok');
+        await runProcess();
+      } catch (err) { busy = false; V.setStatus(err.message, 'err'); }
+      V.refresh();
+    }
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && clickMode && V.active('cut')) setClickMode(false); });
     function delCut(i = selCut) {
       if (i < 0 || !cuts[i]) return;
       remember(null);
@@ -437,6 +470,7 @@
     // ================= COMANDI =================
     const C = SPWB.add, act = () => V.active('cut');
     C('cutPropose', { label: 'Proponi i tagli', key: 'P', enabled: () => act() && !!model && !busy, run: propose });
+    C('cutClick', { label: 'Taglio con un clic sul modello', key: 'K', checked: () => clickMode, enabled: () => act() && !!model, run: () => setClickMode(!clickMode) });
     C('cutAdd', { label: 'Aggiungi un taglio a mano', key: 'N', enabled: () => act() && !!model, run: addCut });
     C('cutDelete', { label: 'Elimina il taglio scelto', key: 'Delete', hidden: () => !act(), enabled: () => act() && selCut >= 0, run: () => delCut() });
     C('cutExportPlain', { label: 'Esporta 3MF, uno per piatto (zip)', hidden: () => !act(), enabled: () => act() && !!result && !busy, run: () => exportKind('plain') });
@@ -447,7 +481,7 @@
     C('cutPlanes', { label: 'Mostra i piani di taglio', checked: () => showPlanes, enabled: () => act() && !!model, run: () => { showPlanes = !showPlanes; render3D(false); } });
 
     return {
-      menu: { label: 'Taglio', items: ['cutPropose', 'cutAdd', 'cutDelete', '-', 'cutViewModel', 'cutViewPlates', '-', 'cutMove', 'cutRotate', 'cutPlanes'] },
+      menu: { label: 'Taglio', items: ['cutPropose', 'cutAdd', 'cutClick', 'cutDelete', '-', 'cutViewModel', 'cutViewPlates', '-', 'cutMove', 'cutRotate', 'cutPlanes'] },
       activate() { group.visible = true; if (tc) tc.visible = !!tc.object; renderBar(); render3D(!model ? false : false); if (!model) V.setStatus('Apri un modello STL o 3MF da tagliare (File › Apri o trascinalo qui).', 'ok'); else if (result) V.setInfo(`${esc(model.name)} · ${result.pieces.length} pezzi · ${result.nPlates} piatti`); document.getElementById('hint').textContent = 'Clic su un piano per sceglierlo · frecce per spostarlo · trascina per ruotare la vista'; },
       deactivate() { group.visible = false; if (tc) { tc.detach(); tc.visible = false; } V.dom.style.cursor = ''; document.getElementById('hint').textContent = 'Trascina per ruotare · rotella per zoom · tasto destro per spostare'; },
       box: () => lastBox,

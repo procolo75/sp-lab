@@ -215,5 +215,43 @@
     return result;
   }
 
-  Object.assign(SS, { extent, meshExtent, targets, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
+  // ---------------- taglio con un clic ----------------
+  // p: punto cliccato sulla superficie, ns: normale della superficie lì. Fra i piani che passano dal punto e "entrano" nel
+  // pezzo (cioè contengono più o meno la normale) sceglie quello con la sezione più piccola, misurata solo sul tratto di
+  // sezione che contiene il punto: cliccando alla base di un cappello o su un collo taglia di traverso nella strozzatura.
+  function cutAt(m, p, ns, progress = () => {}) {
+    ns = norm(ns);
+    const pin = [p[0] - ns[0] * 0.4, p[1] - ns[1] * 0.4, p[2] - ns[2] * 0.4];
+    const [a, b] = basis(ns);
+    const measure = (n) => {
+      const d = dot(n, pin), cs = section(m, n, d);
+      if (cs.isEmpty()) { free(cs); return Infinity; }
+      const [e1, e2] = basis(n), x = dot(e1, pin), y = dot(e2, pin);
+      let area = Infinity;
+      for (const c of cs.decompose()) { if (area === Infinity && inside(c.toPolygons(), x, y)) area = c.area(); free(c); }
+      free(cs);
+      return area;
+    };
+    const dir = (th, tl) => { const t = th * Math.PI / 180, l = tl * Math.PI / 180; return norm([0, 1, 2].map(k => Math.cos(l) * (Math.cos(t) * a[k] + Math.sin(t) * b[k]) + Math.sin(l) * ns[k])); };
+    let best = { area: Infinity, th: 0, tl: 0 }, done = 0;
+    const tries = [];
+    for (let th = 0; th < 180; th += 7.5) for (const tl of [0, 20, -20]) tries.push([th, tl]);
+    for (const [th, tl] of tries) {
+      const ar = measure(dir(th, tl)); if (ar < best.area) best = { area: ar, th, tl };
+      if (++done % 8 === 0) progress({ fase: 'clic', frac: done / (tries.length + 25) });
+    }
+    if (best.area === Infinity) return null;
+    // ritocco intorno al migliore
+    for (let k = 0, step = [3.75, 10]; k < 2; k++, step = [step[0] / 2, step[1] / 2])
+      for (const dth of [-step[0], 0, step[0]]) for (const dtl of [-step[1], 0, step[1]]) {
+        if (!dth && !dtl) continue;
+        const th = best.th + dth, tl = Math.max(-60, Math.min(60, best.tl + dtl)), ar = measure(dir(th, tl));
+        if (ar < best.area) best = { area: ar, th, tl };
+        done++;
+      }
+    let n = dir(best.th, best.tl); if (n[0] + n[1] + n[2] < 0) n = n.map(v => -v);
+    return { n, d: dot(n, pin), seed: pin, area: best.area };
+  }
+
+  Object.assign(SS, { cutAt, extent, meshExtent, targets, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

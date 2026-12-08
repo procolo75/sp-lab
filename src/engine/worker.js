@@ -39,6 +39,11 @@
         const s = SS.search(base, { ...msg.opts, parts: msg.opts.byObject && objects ? objects : parts }, (p) => post({ id: msg.id, type: 'progress', ...p }));
         return reply({ type: 'cuts', cuts: s.cuts, info: { pieces: s.pieces, bad: s.bad, rootBad: s.rootBad, evals: s.evals, ms: s.ms, stoppedForTime: s.stoppedForTime } });
       }
+      case 'cutAt': {
+        if (!base) throw new Error('Prima apri un modello');
+        const c = SS.cutAt(base, msg.p, msg.n, (p) => post({ id: msg.id, type: 'progress', ...p }));
+        return reply({ type: 'cut', cut: c });
+      }
       case 'process': {
         if (!base) throw new Error('Prima apri un modello');
         last = SS.process(base, msg.cuts, { ...msg.opts, parts: msg.opts.byObject && objects ? objects : parts, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
