@@ -273,7 +273,7 @@
         dz.innerHTML = `<b>${esc(file.name)}</b><br>clic per aprirne un altro`;
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
           + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
-          + (s.painted ? `<span class="bad">Colori dipinti a pennello: non li posso separare, i pezzi escono di un colore solo.</span><br>` : '')
+          + (s.painted ? `<span class="bad">Colori dipinti a pennello: dividerli per colore non si può fare. Il modello si taglia come un colore solo; per i colori stampalo intero con più filamenti.</span><br>` : '')
           + (s.simplified ? `<b>Alleggerito</b> da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
           + `Sbalzo da sostenere: <b class="${s.badAsIs > 1 ? 'bad' : ''}">${fmt(s.badAsIs / 100, 1)} cm²</b> così com'è, <b class="${s.badBest > 1 ? 'bad' : ''}">${fmt(s.badBest / 100, 1)} cm²</b> girato nel modo migliore`;
         view = 'model'; renderBar();

@@ -65,26 +65,6 @@
   };
   const UNITS = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
 
-  // colore dipinto a pennello di un triangolo (formato di PrusaSlicer/Bambu Studio: cifre esadecimali lette dalla fine;
-  // ogni nodo ha 2 bit di suddivisione e 2 di stato, stato 3 = "leggi la cifra dopo e aggiungi 3"). Se il triangolo è
-  // suddiviso vince il colore che ne copre di più. 0 = non dipinto, 1..n = filamento.
-  const paintMemo = new Map();
-  function paintState(str) {
-    let r = paintMemo.get(str); if (r !== undefined) return r;
-    let i = str.length - 1; const w = new Map();
-    const nib = () => (i >= 0 ? parseInt(str[i--], 16) : 0);
-    const node = (wt, depth) => {
-      const c = nib(), split = c & 3, up = c >> 2;
-      if (split && depth < 12) { for (let k = 0; k <= split; k++) node(wt / (split + 1), depth + 1); return; }
-      const st = up === 3 ? nib() + 3 : up;
-      w.set(st, (w.get(st) || 0) + wt);
-    };
-    try { node(1, 0); } catch (e) {}
-    r = 0; let best = -1; for (const [st, x] of w) if (x > best) { best = x; r = st; }
-    if (paintMemo.size < 100000) paintMemo.set(str, r);
-    return r;
-  }
-
   function parseModelFile(txt) {
     const objects = new Map();
     const reObj = /<object\b([^>]*)>([\s\S]*?)<\/object>/g; let m;
@@ -93,13 +73,8 @@
       if (/<mesh\b/.test(body)) {
         const v = [], t = []; let k;
         const reV = /<vertex\b([^>]*?)\/?>/g; while ((k = reV.exec(body))) { const va = attrs(k[1]); v.push(+va.x, +va.y, +va.z); }
-        const pc = []; let anyPaint = false;
-        const reT = /<triangle\b([^>]*?)\/?>/g; while ((k = reT.exec(body))) {
-          const ta = attrs(k[1]); t.push(+ta.v1, +ta.v2, +ta.v3);
-          const pt = ta.paint_color || ta['slic3rpe:mmu_segmentation'];
-          const st = pt ? paintState(pt) : 0; pc.push(st); if (st) anyPaint = true;
-        }
-        o.mesh = { v, t, paint: anyPaint ? Uint8Array.from(pc) : null };
+        const reT = /<triangle\b([^>]*?)\/?>/g; while ((k = reT.exec(body))) { const ta = attrs(k[1]); t.push(+ta.v1, +ta.v2, +ta.v3); }
+        o.mesh = { v, t };
       }
       o.components = [];
       const reC = /<component\b([^>]*?)\/?>/g; let c;
@@ -160,8 +135,7 @@
       const f = get(path); const o = f && f.objects.get(id);
       if (!o || depth > 8 || o.type === 'support' || o.type === 'solidsupport' || o.type === 'other') return;
       if (o.mesh) {
-        const { v, t, paint } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
-        for (let i = 0; i < t.length; i += 3) part.tc.push((paint && paint[i / 3]) || 0);
+        const { v, t } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
         for (let i = 0; i < t.length; i += 3) for (let k = 0; k < 3; k++) {
           const j = t[i + k] * 3, x = v[j], y = v[j + 1], z = v[j + 2];
           const X = x * T[0] + y * T[3] + z * T[6] + T[9], Y = x * T[1] + y * T[4] + z * T[7] + T[10], Z = x * T[2] + y * T[5] + z * T[8] + T[11];
@@ -172,7 +146,7 @@
         let p = part;
         if (depth === 0) {   // ogni componente dell'oggetto è una parte, col suo colore
           const oc = cfg.get(id), pc = oc && oc.parts.get(c.objectid);
-          p = { ext: (pc && pc.ext) || part.ext, subtype: pc ? pc.subtype : 'normal_part', name: (pc && pc.name) || part.name, soup: [], tc: [] };
+          p = { ext: (pc && pc.ext) || part.ext, subtype: pc ? pc.subtype : 'normal_part', name: (pc && pc.name) || part.name, soup: [] };
           parts.push(p);
         }
         emit(c.path || path, c.objectid, compose(c.T, T), depth + 1, p);
@@ -180,14 +154,14 @@
     };
     for (const it of rootM.items) {
       const o = rootM.objects.get(it.objectid); if (o && o.name) names.push(o.name);
-      const oc = cfg.get(it.objectid), part = { ext: (oc && oc.ext) || 1, subtype: 'normal_part', name: (o && o.name) || '', soup: [], tc: [] };
+      const oc = cfg.get(it.objectid), part = { ext: (oc && oc.ext) || 1, subtype: 'normal_part', name: (o && o.name) || '', soup: [] };
       parts.push(part);
       emit(rootPath, it.objectid, it.T, 0, part);
     }
     const s = rootM.unit, soup = Float32Array.from(out);
     if (s !== 1) for (let i = 0; i < soup.length; i++) soup[i] *= s;
     const keep = parts.filter(p => p.soup.length && p.subtype !== 'modifier_part' && p.subtype !== 'support_blocker' && p.subtype !== 'support_enforcer')
-      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; const ext = p.ext || 1; return { ext, negative: p.subtype === 'negative_part', name: p.name, soup: f, tc: Uint8Array.from(p.tc, c => c || ext) }; });
+      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; return { ext: p.ext || 1, negative: p.subtype === 'negative_part', name: p.name, soup: f }; });
     return { soup, names, parts: keep, colors, painted };
   }
 
@@ -253,123 +227,6 @@
     return [...byExt].sort((a, b) => a[0] - b[0]).map(([ext, ms]) => { const m = Manifold.union(ms); SS.free(...ms); return { ext, m }; });
   }
 
-  // ---- colori dipinti a pennello: dalla pelle colorata ai solidi per colore ----
-  // Come fa lo slicer, ogni punto interno prende il colore della superficie dipinta più vicina: su una griglia si calcola
-  // la distanza da ogni colore (trasformata di distanza esatta), il confine tra due colori è dove le distanze si uguagliano.
-  // Il solido di un colore è il modello intersecato con la sua zona: fuori la superficie resta quella originale.
-  const BIG = 1e20;
-  // distanza al quadrato dal punto "pieno" più vicino lungo una riga (Felzenszwalb–Huttenlocher), solo sui punti pieni
-  function edt1(f, n, d, v, z) {
-    let k = -1;
-    for (let q = 0; q < n; q++) {
-      if (f[q] >= BIG) continue;
-      if (k < 0) { k = 0; v[0] = q; z[0] = -BIG; z[1] = BIG; continue; }
-      let s;
-      while (true) { const r = v[k]; s = ((f[q] + q * q) - (f[r] + r * r)) / (2 * q - 2 * r); if (k > 0 && s <= z[k]) { k--; continue; } break; }
-      k++; v[k] = q; z[k] = s; z[k + 1] = BIG;
-    }
-    if (k < 0) { for (let q = 0; q < n; q++) d[q] = BIG; return; }
-    k = 0;
-    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const r = v[k]; d[q] = (q - r) * (q - r) + f[r]; }
-  }
-  function edt3(F, nx, ny, nz) {
-    const n = Math.max(nx, ny, nz), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
-    const pass = (len, count, idx) => {
-      for (let a = 0; a < count; a++) {
-        for (let q = 0; q < len; q++) f[q] = F[idx(a, q)];
-        edt1(f, len, d, v, z);
-        for (let q = 0; q < len; q++) F[idx(a, q)] = d[q];
-      }
-    };
-    pass(nx, ny * nz, (a, q) => a * nx + q);
-    pass(ny, nx * nz, (a, q) => { const x = a % nx, zz = (a / nx) | 0; return x + nx * (q + ny * zz); });
-    pass(nz, nx * ny, (a, q) => a + nx * ny * q);
-  }
-  function paintSolids(m, parts, progress = () => {}) {
-    const { Manifold } = SS.W;
-    const bb = m.boundingBox(), size = [0, 1, 2].map(k => bb.max[k] - bb.min[k]);
-    let h = Math.max(Math.max(...size) / 170, 0.25);
-    const pad = 3, dimsOf = () => size.map(v => Math.ceil(v / h) + 2 * pad + 1);
-    let [nx, ny, nz] = dimsOf();
-    while (nx * ny * nz > 6e6) { h *= 1.08; [nx, ny, nz] = dimsOf(); }
-    const o = bb.min.map(v => v - pad * h), N = nx * ny * nz;
-    const area = new Map(), fields = new Map();
-    const field = (c) => { let F = fields.get(c); if (!F) { F = new Float32Array(N).fill(BIG); fields.set(c, F); area.set(c, 0); } return F; };
-    const seed = (F, x, y, z) => {
-      const i = Math.round((x - o[0]) / h), j = Math.round((y - o[1]) / h), k = Math.round((z - o[2]) / h);
-      if (i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz) F[i + nx * (j + ny * k)] = 0;
-    };
-    for (const p of parts) {
-      const S = p.soup, tc = p.tc;
-      for (let t = 0; t < tc.length; t++) {
-        const F = field(tc[t]), b = t * 9;
-        const ax = S[b], ay = S[b + 1], az = S[b + 2], ux = S[b + 3] - ax, uy = S[b + 4] - ay, uz = S[b + 5] - az, vx = S[b + 6] - ax, vy = S[b + 7] - ay, vz = S[b + 8] - az;
-        const A = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
-        area.set(tc[t], area.get(tc[t]) + A);
-        const L = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(vx - ux, vy - uy, vz - uz));
-        const n = Math.min(64, Math.max(1, Math.ceil(L / h)));
-        for (let i = 0; i < n; i++) for (let j = 0; i + j < n; j++) {
-          const u = (i + 1 / 3) / n, w = (j + 1 / 3) / n;
-          seed(F, ax + u * ux + w * vx, ay + u * uy + w * vy, az + u * uz + w * vz);
-        }
-      }
-    }
-    const colors = [...fields.keys()];
-    if (colors.length < 2) return null;
-    colors.forEach((c, i) => { progress({ fase: 'colori', passo: i + 1, di: colors.length * 2 }); const F = fields.get(c); edt3(F, nx, ny, nz); for (let q = 0; q < N; q++) F[q] = Math.sqrt(F[q]) * h; });
-    const interp = (F, p) => {
-      let gx = (p[0] - o[0]) / h, gy = (p[1] - o[1]) / h, gz = (p[2] - o[2]) / h;
-      gx = Math.min(Math.max(gx, 0), nx - 1.001); gy = Math.min(Math.max(gy, 0), ny - 1.001); gz = Math.min(Math.max(gz, 0), nz - 1.001);
-      const i = gx | 0, j = gy | 0, k = gz | 0, fx = gx - i, fy = gy - j, fz = gz - k, b = i + nx * (j + ny * k), sy = nx, sz = nx * ny;
-      const c00 = F[b] + (F[b + 1] - F[b]) * fx, c10 = F[b + sy] + (F[b + sy + 1] - F[b + sy]) * fx;
-      const c01 = F[b + sz] + (F[b + sz + 1] - F[b + sz]) * fx, c11 = F[b + sy + sz] + (F[b + sy + sz + 1] - F[b + sy + sz]) * fx;
-      const c0 = c00 + (c10 - c00) * fy, c1 = c01 + (c11 - c01) * fy;
-      return c0 + (c1 - c0) * fz;
-    };
-    // i colori più piccoli si ritagliano per primi; il più grande è quello che resta
-    const order = colors.sort((a, b) => area.get(a) - area.get(b));
-    const out = []; let taken = null;
-    order.slice(0, -1).forEach((c, idx) => {
-      progress({ fase: 'colori', passo: colors.length + idx + 1, di: colors.length * 2 });
-      const Fc = fields.get(c), others = order.filter(k => k !== c).map(k => fields.get(k));
-      const sdf = (p) => { const dc = interp(Fc, p); let dm = BIG; for (const F of others) { const d = interp(F, p); if (d < dm) dm = d; } return dm - dc; };
-      const zone = Manifold.levelSet(sdf, { min: bb.min.map(v => v - h), max: bb.max.map(v => v + h) }, h, 0);
-      let r = m.intersect(zone); SS.free(zone);
-      if (taken) { const r2 = r.subtract(taken), t2 = Manifold.union([taken, r]); SS.free(r, taken); r = r2; taken = t2; }
-      else taken = Manifold.union([r]);
-      if (!r.isEmpty()) out.push({ ext: c, m: r }); else SS.free(r);
-    });
-    const last = taken ? m.subtract(taken) : Manifold.union([m]);
-    SS.free(taken);
-    out.push({ ext: order[order.length - 1], m: last });
-    return absorbCrumbs(out).sort((a, b) => a.ext - b.ext);
-  }
-  // briciole (pochi mm³, nate sui bordi tra due colori): vanno al colore che toccano, così non restano buchi né pezzetti
-  function absorbCrumbs(sol, minVol = 5) {
-    const { Manifold } = SS.W;
-    const keep = [], crumbs = [];
-    for (const c of sol) {
-      const comps = c.m.decompose(); SS.free(c.m);
-      const big = comps.filter(m => m.volume() >= minVol), small = comps.filter(m => m.volume() < minVol);
-      keep.push({ ext: c.ext, parts: big }); crumbs.push(...small.map(m => ({ ext: c.ext, m })));
-    }
-    // va al pezzo di un altro colore il cui ingombro contiene la briciola (il più piccolo, cioè il più vicino); niente misure
-    // di distanza esatte: con centinaia di briciole costerebbero decine di secondi
-    const targets = keep.flatMap(k => k.parts.map(m => ({ k, b: m.boundingBox() })));
-    const vol = (b) => (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]) * (b.max[2] - b.min[2]);
-    for (const cr of crumbs) {
-      const cb = cr.m.boundingBox(), c = [0, 1, 2].map(i => (cb.min[i] + cb.max[i]) / 2);
-      let best = null, bv = Infinity;
-      for (const t of targets) {
-        if (t.k.ext === cr.ext) continue;
-        if (![0, 1, 2].every(i => c[i] >= t.b.min[i] - 0.5 && c[i] <= t.b.max[i] + 0.5)) continue;
-        const v = vol(t.b); if (v < bv) { bv = v; best = t.k; }
-      }
-      if (best) best.parts.push(cr.m); else SS.free(cr.m);   // isolata e minuscola: si butta
-    }
-    return keep.filter(k => k.parts.length).map(k => { const m = Manifold.union(k.parts); SS.free(...k.parts); return { ext: k.ext, m }; });
-  }
-
   // modelli enormi (texture a maglia, scansioni, file dipinti da 100 MB): si alleggeriscono finché i triangoli
   // stanno sotto maxTri, con lo scarto più piccolo che basta; se no il motore finisce la memoria durante tagli e ricerca
   const TOLS = [0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2];
@@ -393,20 +250,12 @@
       ({ soup, names, painted, colors } = r);
       const pos = r.parts.filter(p => !p.negative), exts = new Set(pos.map(p => p.ext));
       say(0.15, 'Costruisco il solido');
-      // dipinto a pennello: almeno una parte ha triangoli di colori diversi
-      const brushed = opts.colors !== false && pos.some(p => p.tc.some(c => c !== p.tc[0]));
-      if (brushed) {
-        const whole = r.parts.length > 1 ? colorSolids(r.parts.map(p => ({ ...p, ext: 1 }))) : [{ m: manifoldFromSoup(r.soup).m }];
-        let solid = whole.length > 1 ? SS.W.Manifold.union(whole.map(c => c.m)) : whole[0].m;
-        if (whole.length > 1) SS.free(...whole.map(c => c.m));
-        say(0.25, 'Alleggerisco il modello');
-        ({ ms: [solid], tol: simplified } = lighten([solid], maxTri));
-        colorParts = paintSolids(solid, pos, (p) => say(0.3 + 0.6 * p.passo / p.di, 'Divido i colori dipinti')) || [{ ext: 1, m: solid }];
-        if (colorParts[0].m !== solid) SS.free(solid);
-        painted = false;
+      if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
+      // parti che si sovrappongono (scritte, anelli…) o negative: si uniscono come solidi, non come un'unica maglia
+      // (se una parte da sola non è chiusa si torna alla maglia unica, come prima)
+      else if (r.parts.length > 1 || r.parts.some(p => p.negative)) {
+        try { colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 }))); } catch (e) { if (r.parts.some(p => p.negative)) throw e; }
       }
-      else if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
-      else if (r.parts.some(p => p.negative)) colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 })));   // parti negative: vanno tolte anche con un colore
     }
     else soup = parseSTL(u8);
     const triangles = soup.length / 9;
@@ -422,8 +271,8 @@
     }
     soup = null;
     say(0.92, 'Controllo gli sbalzi');
-    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, painted: painted && !colorParts, colors };
+    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, painted, colors };
   }
 
-  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, paintSolids, paintState, loadModel });
+  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, loadModel });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
