@@ -263,7 +263,8 @@
       V.setStatus(`Apro ${file.name}…`, 'busy');
       try {
         const bytes = await V.readBytes(file);
-        const r = await V.call('load', { name: file.name, bytes, overhang: overhang() }, null, [bytes]);
+        V.setProgress(0.01);
+        const r = await V.call('load', { name: file.name, bytes, overhang: overhang() }, (p) => { if (p.testo) V.setStatus(`Apro ${file.name}: ${p.testo.toLowerCase()}…`, 'busy'); if (p.frac != null) V.setProgress(p.frac); }, [bytes]);
         const b = { min: r.stats.min, max: r.stats.max };
         model = { name: file.name, mesh: r.mesh, flags: r.flags, stats: r.stats, bmin: b.min, bmax: b.max,
           center: [0, 1, 2].map(k => (b.min[k] + b.max[k]) / 2), diag: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) };
@@ -273,12 +274,13 @@
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
           + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
           + (s.painted ? `<span class="bad">Colori dipinti a pennello: non li posso separare, i pezzi escono di un colore solo.</span><br>` : '')
-          + (s.simplified ? `Alleggerito a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
+          + (s.simplified ? `<b>Alleggerito</b> da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
           + `Sbalzo da sostenere: <b class="${s.badAsIs > 1 ? 'bad' : ''}">${fmt(s.badAsIs / 100, 1)} cm²</b> così com'è, <b class="${s.badBest > 1 ? 'bad' : ''}">${fmt(s.badBest / 100, 1)} cm²</b> girato nel modo migliore`;
         view = 'model'; renderBar();
         render3D(true); renderCuts(); V.refresh();
         V.setInfo(`${esc(file.name)} · ${dim} mm`);
-        V.setStatus(s.badBest <= 1 ? 'Basta girarlo per stamparlo senza supporti: guarda la vista Piatti.' : 'Modello aperto: in rosso le zone che vogliono i supporti. Prova "Proponi i tagli".', 'ok');
+        const light = s.simplified ? ` Alleggerito da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm).` : '';
+        V.setStatus((s.badBest <= 1 ? 'Basta girarlo per stamparlo senza supporti: guarda la vista Piatti.' : 'Modello aperto: in rosso le zone che vogliono i supporti. Prova "Proponi i tagli".') + light, 'ok');
         await runProcess();
       } catch (e) { console.error(e); V.setStatus(e.message || String(e), 'err'); }
     }
@@ -288,9 +290,9 @@
       if (!model || busy) return;
       remember(null);
       busy = searching = true; V.refresh(); tc && tc.detach();
-      V.setStatus('Cerco i tagli…', 'busy');
+      V.setStatus('Cerco i tagli…', 'busy'); V.setProgress(0.01);
       try {
-        const r = await V.call('search', { opts: searchOpts() }, (p) => V.setStatus(`Cerco i tagli… livello ${p.taglio} di ${p.di}, ${p.prove} prove`, 'busy'));
+        const r = await V.call('search', { opts: searchOpts() }, (p) => { V.setStatus(`Cerco i tagli… livello ${p.taglio} di ${p.di}, ${p.prove} prove`, 'busy'); if (p.frac != null) V.setProgress(p.frac); });
         cuts = r.cuts; selCut = cuts.length ? 0 : -1;
         const i = r.info;
         busy = searching = false;
@@ -384,7 +386,8 @@
       busy = true; dirty = false; V.refresh();
       V.setStatus('Calcolo pezzi, perni e piatti…', 'busy');
       try {
-        result = await V.call('process', { cuts: cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })), opts: procOpts() });
+        V.setProgress(true);
+        result = await V.call('process', { cuts: cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })), opts: procOpts() }, (p) => { if (p.testo) V.setStatus(p.testo + '…', 'busy'); if (p.frac != null) V.setProgress(p.frac); });
         if (selPiece >= result.pieces.length) selPiece = -1;
         renderResult(); renderCuts(); if (!dragging) render3D(false);
         const bad = result.pieces.reduce((s, p) => s + p.bad, 0);

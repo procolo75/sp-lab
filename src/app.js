@@ -1753,7 +1753,14 @@
 
   // ================= GENERAZIONE =================
   let G = null, timer = null;
-  function setStatus(t, cls) { const s = $('#status'); s.textContent = t; s.className = 'status ' + (cls || ''); }
+  function setStatus(t, cls) { const s = $('#status'); s.textContent = t; s.className = 'status ' + (cls || ''); if (cls !== 'busy') setProgress(false); }
+  // barra di avanzamento nella barra di stato: frazione 0..1, true = in corso senza misura, false = nascosta
+  function setProgress(f) {
+    const b = $('#pbar'); if (!b) return;
+    b.hidden = f === false;
+    b.classList.toggle('indet', f === true);
+    b.firstElementChild.style.width = typeof f === 'number' ? Math.round(Math.max(0.02, Math.min(1, f)) * 100) + '%' : '';
+  }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(regen, ms); }
   function regen() {
     if (!G) return;
@@ -2232,7 +2239,7 @@ ${build}</build>
   // contesto passato agli strumenti: la stessa vista 3D, lo stato, il salvataggio dei file
   const V = {
     THREE, scene, camera, controls, renderer, dom: renderer.domElement, view, noGL, cssVar, esc,
-    setStatus, setInfo: (t) => { $('#sbInfo').textContent = t || ''; },
+    setStatus, setProgress, setInfo: (t) => { $('#sbInfo').textContent = t || ''; },
     deliver: (name, data) => deliver(name, data, mimeOf(name)),
     call: wcall, startEngine, readBytes,
     fit(min, max, dir) { fitView(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), dir); },

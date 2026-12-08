@@ -177,7 +177,7 @@
             st.score = stateScore(st.pieces, st.cuts, opts);
             children.push(st);
           }
-          progress({ fase: 'ricerca', taglio: depth + 1, di: totalWork, prove: evals, migliore: best.score });
+          progress({ fase: 'ricerca', taglio: depth + 1, di: totalWork, prove: evals, migliore: best.score, frac: Math.min(0.97, Math.max(depth / totalWork, (Date.now() - t0) / limit)) });
         }
       }
       if (!children.length) break;

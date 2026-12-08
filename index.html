@@ -223,6 +223,10 @@ dl#info dd { margin: 0; font: 500 12px var(--f-num); font-variant-numeric: tabul
 .rail-btn[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .statusbar { display: flex; align-items: center; gap: 12px; padding: 4px 14px; min-height: 26px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); }
 .statusbar .status { color: var(--ink); }
+.pbar { flex: 0 0 180px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.pbar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width .25s ease; }
+.pbar.indet i { width: 30%; animation: pbar-go 1.1s ease-in-out infinite; }
+@keyframes pbar-go { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
 .sb-info { font: 500 12px var(--f-num); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vbar { display: flex; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--panel) 88%, transparent); }
 .ov-top .vbar .btn { border: 0; border-radius: 0; background: none; border-right: 1px solid var(--line); }
@@ -376,6 +380,7 @@ table.pieces td.bad { color: var(--err); }
   </div>
   <footer class="statusbar">
     <span class="status busy" id="status" role="status">Avvio…</span>
+    <span class="pbar" id="pbar" hidden><i></i></span>
     <span class="spacer"></span>
     <span class="sb-info" id="sbInfo"></span>
   </footer>
@@ -521,6 +526,26 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
   };
   const UNITS = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
 
+  // colore dipinto a pennello di un triangolo (formato di PrusaSlicer/Bambu Studio: cifre esadecimali lette dalla fine;
+  // ogni nodo ha 2 bit di suddivisione e 2 di stato, stato 3 = "leggi la cifra dopo e aggiungi 3"). Se il triangolo è
+  // suddiviso vince il colore che ne copre di più. 0 = non dipinto, 1..n = filamento.
+  const paintMemo = new Map();
+  function paintState(str) {
+    let r = paintMemo.get(str); if (r !== undefined) return r;
+    let i = str.length - 1; const w = new Map();
+    const nib = () => (i >= 0 ? parseInt(str[i--], 16) : 0);
+    const node = (wt, depth) => {
+      const c = nib(), split = c & 3, up = c >> 2;
+      if (split && depth < 12) { for (let k = 0; k <= split; k++) node(wt / (split + 1), depth + 1); return; }
+      const st = up === 3 ? nib() + 3 : up;
+      w.set(st, (w.get(st) || 0) + wt);
+    };
+    try { node(1, 0); } catch (e) {}
+    r = 0; let best = -1; for (const [st, x] of w) if (x > best) { best = x; r = st; }
+    if (paintMemo.size < 100000) paintMemo.set(str, r);
+    return r;
+  }
+
   function parseModelFile(txt) {
     const objects = new Map();
     const reObj = /<object\b([^>]*)>([\s\S]*?)<\/object>/g; let m;
@@ -529,8 +554,13 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
       if (/<mesh\b/.test(body)) {
         const v = [], t = []; let k;
         const reV = /<vertex\b([^>]*?)\/?>/g; while ((k = reV.exec(body))) { const va = attrs(k[1]); v.push(+va.x, +va.y, +va.z); }
-        const reT = /<triangle\b([^>]*?)\/?>/g; while ((k = reT.exec(body))) { const ta = attrs(k[1]); t.push(+ta.v1, +ta.v2, +ta.v3); }
-        o.mesh = { v, t };
+        const pc = []; let anyPaint = false;
+        const reT = /<triangle\b([^>]*?)\/?>/g; while ((k = reT.exec(body))) {
+          const ta = attrs(k[1]); t.push(+ta.v1, +ta.v2, +ta.v3);
+          const pt = ta.paint_color || ta['slic3rpe:mmu_segmentation'];
+          const st = pt ? paintState(pt) : 0; pc.push(st); if (st) anyPaint = true;
+        }
+        o.mesh = { v, t, paint: anyPaint ? Uint8Array.from(pc) : null };
       }
       o.components = [];
       const reC = /<component\b([^>]*?)\/?>/g; let c;
@@ -591,7 +621,8 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
       const f = get(path); const o = f && f.objects.get(id);
       if (!o || depth > 8 || o.type === 'support' || o.type === 'solidsupport' || o.type === 'other') return;
       if (o.mesh) {
-        const { v, t } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
+        const { v, t, paint } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
+        for (let i = 0; i < t.length; i += 3) part.tc.push((paint && paint[i / 3]) || 0);
         for (let i = 0; i < t.length; i += 3) for (let k = 0; k < 3; k++) {
           const j = t[i + k] * 3, x = v[j], y = v[j + 1], z = v[j + 2];
           const X = x * T[0] + y * T[3] + z * T[6] + T[9], Y = x * T[1] + y * T[4] + z * T[7] + T[10], Z = x * T[2] + y * T[5] + z * T[8] + T[11];
@@ -602,7 +633,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
         let p = part;
         if (depth === 0) {   // ogni componente dell'oggetto è una parte, col suo colore
           const oc = cfg.get(id), pc = oc && oc.parts.get(c.objectid);
-          p = { ext: (pc && pc.ext) || part.ext, subtype: pc ? pc.subtype : 'normal_part', name: (pc && pc.name) || part.name, soup: [] };
+          p = { ext: (pc && pc.ext) || part.ext, subtype: pc ? pc.subtype : 'normal_part', name: (pc && pc.name) || part.name, soup: [], tc: [] };
           parts.push(p);
         }
         emit(c.path || path, c.objectid, compose(c.T, T), depth + 1, p);
@@ -610,14 +641,14 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     };
     for (const it of rootM.items) {
       const o = rootM.objects.get(it.objectid); if (o && o.name) names.push(o.name);
-      const oc = cfg.get(it.objectid), part = { ext: (oc && oc.ext) || 1, subtype: 'normal_part', name: (o && o.name) || '', soup: [] };
+      const oc = cfg.get(it.objectid), part = { ext: (oc && oc.ext) || 1, subtype: 'normal_part', name: (o && o.name) || '', soup: [], tc: [] };
       parts.push(part);
       emit(rootPath, it.objectid, it.T, 0, part);
     }
     const s = rootM.unit, soup = Float32Array.from(out);
     if (s !== 1) for (let i = 0; i < soup.length; i++) soup[i] *= s;
     const keep = parts.filter(p => p.soup.length && p.subtype !== 'modifier_part' && p.subtype !== 'support_blocker' && p.subtype !== 'support_enforcer')
-      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; return { ext: p.ext || 1, negative: p.subtype === 'negative_part', name: p.name, soup: f }; });
+      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; const ext = p.ext || 1; return { ext, negative: p.subtype === 'negative_part', name: p.name, soup: f, tc: Uint8Array.from(p.tc, c => c || ext) }; });
     return { soup, names, parts: keep, colors, painted };
   }
 
@@ -683,36 +714,174 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     return [...byExt].sort((a, b) => a[0] - b[0]).map(([ext, ms]) => { const m = Manifold.union(ms); SS.free(...ms); return { ext, m }; });
   }
 
+  // ---- colori dipinti a pennello: dalla pelle colorata ai solidi per colore ----
+  // Come fa lo slicer, ogni punto interno prende il colore della superficie dipinta più vicina: su una griglia si calcola
+  // la distanza da ogni colore (trasformata di distanza esatta), il confine tra due colori è dove le distanze si uguagliano.
+  // Il solido di un colore è il modello intersecato con la sua zona: fuori la superficie resta quella originale.
+  const BIG = 1e20;
+  // distanza al quadrato dal punto "pieno" più vicino lungo una riga (Felzenszwalb–Huttenlocher), solo sui punti pieni
+  function edt1(f, n, d, v, z) {
+    let k = -1;
+    for (let q = 0; q < n; q++) {
+      if (f[q] >= BIG) continue;
+      if (k < 0) { k = 0; v[0] = q; z[0] = -BIG; z[1] = BIG; continue; }
+      let s;
+      while (true) { const r = v[k]; s = ((f[q] + q * q) - (f[r] + r * r)) / (2 * q - 2 * r); if (k > 0 && s <= z[k]) { k--; continue; } break; }
+      k++; v[k] = q; z[k] = s; z[k + 1] = BIG;
+    }
+    if (k < 0) { for (let q = 0; q < n; q++) d[q] = BIG; return; }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const r = v[k]; d[q] = (q - r) * (q - r) + f[r]; }
+  }
+  function edt3(F, nx, ny, nz) {
+    const n = Math.max(nx, ny, nz), f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+    const pass = (len, count, idx) => {
+      for (let a = 0; a < count; a++) {
+        for (let q = 0; q < len; q++) f[q] = F[idx(a, q)];
+        edt1(f, len, d, v, z);
+        for (let q = 0; q < len; q++) F[idx(a, q)] = d[q];
+      }
+    };
+    pass(nx, ny * nz, (a, q) => a * nx + q);
+    pass(ny, nx * nz, (a, q) => { const x = a % nx, zz = (a / nx) | 0; return x + nx * (q + ny * zz); });
+    pass(nz, nx * ny, (a, q) => a + nx * ny * q);
+  }
+  function paintSolids(m, parts, progress = () => {}) {
+    const { Manifold } = SS.W;
+    const bb = m.boundingBox(), size = [0, 1, 2].map(k => bb.max[k] - bb.min[k]);
+    let h = Math.max(Math.max(...size) / 170, 0.25);
+    const pad = 3, dimsOf = () => size.map(v => Math.ceil(v / h) + 2 * pad + 1);
+    let [nx, ny, nz] = dimsOf();
+    while (nx * ny * nz > 6e6) { h *= 1.08; [nx, ny, nz] = dimsOf(); }
+    const o = bb.min.map(v => v - pad * h), N = nx * ny * nz;
+    const area = new Map(), fields = new Map();
+    const field = (c) => { let F = fields.get(c); if (!F) { F = new Float32Array(N).fill(BIG); fields.set(c, F); area.set(c, 0); } return F; };
+    const seed = (F, x, y, z) => {
+      const i = Math.round((x - o[0]) / h), j = Math.round((y - o[1]) / h), k = Math.round((z - o[2]) / h);
+      if (i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz) F[i + nx * (j + ny * k)] = 0;
+    };
+    for (const p of parts) {
+      const S = p.soup, tc = p.tc;
+      for (let t = 0; t < tc.length; t++) {
+        const F = field(tc[t]), b = t * 9;
+        const ax = S[b], ay = S[b + 1], az = S[b + 2], ux = S[b + 3] - ax, uy = S[b + 4] - ay, uz = S[b + 5] - az, vx = S[b + 6] - ax, vy = S[b + 7] - ay, vz = S[b + 8] - az;
+        const A = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+        area.set(tc[t], area.get(tc[t]) + A);
+        const L = Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(vx - ux, vy - uy, vz - uz));
+        const n = Math.min(64, Math.max(1, Math.ceil(L / h)));
+        for (let i = 0; i < n; i++) for (let j = 0; i + j < n; j++) {
+          const u = (i + 1 / 3) / n, w = (j + 1 / 3) / n;
+          seed(F, ax + u * ux + w * vx, ay + u * uy + w * vy, az + u * uz + w * vz);
+        }
+      }
+    }
+    const colors = [...fields.keys()];
+    if (colors.length < 2) return null;
+    colors.forEach((c, i) => { progress({ fase: 'colori', passo: i + 1, di: colors.length * 2 }); const F = fields.get(c); edt3(F, nx, ny, nz); for (let q = 0; q < N; q++) F[q] = Math.sqrt(F[q]) * h; });
+    const interp = (F, p) => {
+      let gx = (p[0] - o[0]) / h, gy = (p[1] - o[1]) / h, gz = (p[2] - o[2]) / h;
+      gx = Math.min(Math.max(gx, 0), nx - 1.001); gy = Math.min(Math.max(gy, 0), ny - 1.001); gz = Math.min(Math.max(gz, 0), nz - 1.001);
+      const i = gx | 0, j = gy | 0, k = gz | 0, fx = gx - i, fy = gy - j, fz = gz - k, b = i + nx * (j + ny * k), sy = nx, sz = nx * ny;
+      const c00 = F[b] + (F[b + 1] - F[b]) * fx, c10 = F[b + sy] + (F[b + sy + 1] - F[b + sy]) * fx;
+      const c01 = F[b + sz] + (F[b + sz + 1] - F[b + sz]) * fx, c11 = F[b + sy + sz] + (F[b + sy + sz + 1] - F[b + sy + sz]) * fx;
+      const c0 = c00 + (c10 - c00) * fy, c1 = c01 + (c11 - c01) * fy;
+      return c0 + (c1 - c0) * fz;
+    };
+    // i colori più piccoli si ritagliano per primi; il più grande è quello che resta
+    const order = colors.sort((a, b) => area.get(a) - area.get(b));
+    const out = []; let taken = null;
+    order.slice(0, -1).forEach((c, idx) => {
+      progress({ fase: 'colori', passo: colors.length + idx + 1, di: colors.length * 2 });
+      const Fc = fields.get(c), others = order.filter(k => k !== c).map(k => fields.get(k));
+      const sdf = (p) => { const dc = interp(Fc, p); let dm = BIG; for (const F of others) { const d = interp(F, p); if (d < dm) dm = d; } return dm - dc; };
+      const zone = Manifold.levelSet(sdf, { min: bb.min.map(v => v - h), max: bb.max.map(v => v + h) }, h, 0);
+      let r = m.intersect(zone); SS.free(zone);
+      if (taken) { const r2 = r.subtract(taken), t2 = Manifold.union([taken, r]); SS.free(r, taken); r = r2; taken = t2; }
+      else taken = Manifold.union([r]);
+      if (!r.isEmpty()) out.push({ ext: c, m: r }); else SS.free(r);
+    });
+    const last = taken ? m.subtract(taken) : Manifold.union([m]);
+    SS.free(taken);
+    out.push({ ext: order[order.length - 1], m: last });
+    return absorbCrumbs(out).sort((a, b) => a.ext - b.ext);
+  }
+  // briciole (pochi mm³, nate sui bordi tra due colori): vanno al colore che toccano, così non restano buchi né pezzetti
+  function absorbCrumbs(sol, minVol = 5) {
+    const { Manifold } = SS.W;
+    const keep = [], crumbs = [];
+    for (const c of sol) {
+      const comps = c.m.decompose(); SS.free(c.m);
+      const big = comps.filter(m => m.volume() >= minVol), small = comps.filter(m => m.volume() < minVol);
+      keep.push({ ext: c.ext, parts: big }); crumbs.push(...small.map(m => ({ ext: c.ext, m })));
+    }
+    for (const cr of crumbs) {
+      let best = null, gap = Infinity;
+      for (const k of keep) for (const m of k.parts) {
+        if (k.ext === cr.ext && keep.some(o => o.ext !== cr.ext)) continue;
+        const g = cr.m.minGap(m, 0.5); if (g < gap) { gap = g; best = k; }
+        if (gap <= 1e-4) break;
+      }
+      if (best && gap < 0.5) best.parts.push(cr.m); else SS.free(cr.m);   // isolata e minuscola: si butta
+    }
+    return keep.filter(k => k.parts.length).map(k => { const m = Manifold.union(k.parts); SS.free(...k.parts); return { ext: k.ext, m }; });
+  }
+
+  // modelli enormi (texture a maglia, scansioni, file dipinti da 100 MB): si alleggeriscono finché i triangoli
+  // stanno sotto maxTri, con lo scarto più piccolo che basta; se no il motore finisce la memoria durante tagli e ricerca
+  const TOLS = [0.01, 0.02, 0.03, 0.05, 0.08, 0.12, 0.2];
+  function lighten(ms, maxTri) {
+    let tol = 0;
+    const tri = () => ms.reduce((n, m) => n + m.numTri(), 0);
+    for (const t of TOLS) {
+      if (tri() <= maxTri) break;
+      ms = ms.map(m => { const r = m.simplify(t); SS.free(m); return r; }); tol = t;
+    }
+    return { ms, tol };
+  }
+
   async function loadModel(name, u8, opts = {}) {
-    let soup, names = [], colorParts = null, painted = false, colors = [];
+    const say = (frac, testo) => opts.progress && opts.progress({ fase: 'apertura', frac, testo });
+    const maxTri = opts.maxTri ?? 1000000;
+    let soup, names = [], colorParts = null, painted = false, colors = [], simplified = 0, m;
+    say(0.02, 'Leggo il file');
     if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) {
       const r = parse3MF(await unzip(u8));
       ({ soup, names, painted, colors } = r);
-      const exts = new Set(r.parts.filter(p => !p.negative).map(p => p.ext));
-      if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
+      const pos = r.parts.filter(p => !p.negative), exts = new Set(pos.map(p => p.ext));
+      say(0.15, 'Costruisco il solido');
+      // dipinto a pennello: almeno una parte ha triangoli di colori diversi
+      const brushed = opts.colors !== false && pos.some(p => p.tc.some(c => c !== p.tc[0]));
+      if (brushed) {
+        const whole = r.parts.length > 1 ? colorSolids(r.parts.map(p => ({ ...p, ext: 1 }))) : [{ m: manifoldFromSoup(r.soup).m }];
+        let solid = whole.length > 1 ? SS.W.Manifold.union(whole.map(c => c.m)) : whole[0].m;
+        if (whole.length > 1) SS.free(...whole.map(c => c.m));
+        say(0.25, 'Alleggerisco il modello');
+        ({ ms: [solid], tol: simplified } = lighten([solid], maxTri));
+        colorParts = paintSolids(solid, pos, (p) => say(0.3 + 0.6 * p.passo / p.di, 'Divido i colori dipinti')) || [{ ext: 1, m: solid }];
+        if (colorParts[0].m !== solid) SS.free(solid);
+        painted = false;
+      }
+      else if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
       else if (r.parts.some(p => p.negative)) colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 })));   // parti negative: vanno tolte anche con un colore
     }
     else soup = parseSTL(u8);
     const triangles = soup.length / 9;
-    let m;
     if (colorParts) {
+      if (!simplified) { say(0.6, 'Alleggerisco il modello'); const l = lighten(colorParts.map(c => c.m), maxTri); l.ms.forEach((x, i) => { colorParts[i].m = x; }); simplified = l.tol; }
       m = SS.W.Manifold.union(colorParts.map(c => c.m));
       if (colorParts.length < 2) { SS.free(...colorParts.map(c => c.m)); colorParts = null; }
       else colorParts.forEach(c => { c.hex = colors[c.ext - 1] || null; });
-    } else ({ m } = manifoldFromSoup(soup));
-    soup = null;
-    // modelli enormi (texture a maglia, scansioni): si alleggeriscono con uno scarto che in stampa non si vede,
-    // se no il motore finisce la memoria durante tagli e ricerca
-    let simplified = 0;
-    for (const tol of [0.01, 0.02, 0.03, 0.05]) {
-      if (m.numTri() <= (opts.maxTri ?? 1000000)) break;
-      const s = m.simplify(tol); SS.free(m); m = s; simplified = tol;
-      if (colorParts) colorParts.forEach(c => { const t = c.m.simplify(tol); SS.free(c.m); c.m = t; });
+    } else {
+      ({ m } = manifoldFromSoup(soup));
+      if (m.numTri() > maxTri) say(0.5, 'Alleggerisco il modello');
+      ({ ms: [m], tol: simplified } = lighten([m], maxTri));
     }
+    soup = null;
+    say(0.92, 'Controllo gli sbalzi');
     return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, painted: painted && !colorParts, colors };
   }
 
-  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, loadModel });
+  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, paintSolids, paintState, loadModel });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // Analisi degli sbalzi e scelta dell'orientamento di stampa.
@@ -1180,7 +1349,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
             st.score = stateScore(st.pieces, st.cuts, opts);
             children.push(st);
           }
-          progress({ fase: 'ricerca', taglio: depth + 1, di: totalWork, prove: evals, migliore: best.score });
+          progress({ fase: 'ricerca', taglio: depth + 1, di: totalWork, prove: evals, migliore: best.score, frac: Math.min(0.97, Math.max(depth / totalWork, (Date.now() - t0) / limit)) });
         }
       }
       if (!children.length) break;
@@ -1470,10 +1639,13 @@ ${build.join('\n')}
   function process(base, cuts, opts) {
     const bed = { w: opts.bed.w, d: opts.bed.d, h: opts.bed.h, margin: 5, gap: 5 };
     const ov = { ...opts.overhang, bedH: bed.h };
+    const say = (frac, testo) => opts.progress && opts.progress({ fase: 'pezzi', frac, testo });
+    say(0.05, 'Taglio i pezzi e faccio i fori dei perni');
     const { pieces, joints } = SS.applyCuts(base, cuts, opts);
     const colored = !!opts.parts, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
     pieces.sort((a, b) => (a.ext - b.ext) || (b.m.volume() - a.m.volume()));
     const out = pieces.map((p, i) => {
+      say(0.3 + 0.6 * i / pieces.length, `Giro i pezzi per la stampa (${i + 1} di ${pieces.length})`);
       const mesh = SS.toMesh(p.m), P = SS.prep(mesh);
       const best = SS.bestOrientation(p.m, P, ov);
       const pm = SS.orientForPrint(mesh, best.u, bed);
@@ -1491,6 +1663,7 @@ ${build.join('\n')}
         for (let k = 0; k < count; k++) items.push({ name: `Perno esagonale ${SS.fmt(opts.pins.diam, 2)}×${SS.fmt(len)}`, pin: true, ext: 0, w: pm.w, d: pm.d, pm });
       }
     }
+    say(0.93, 'Metto i pezzi sui piatti');
     // a colori: piatti separati per ogni colore (un solo filamento per piatto); i perni col colore che ha più pezzi
     let nPlates = 0;
     if (colored) {
@@ -1889,7 +2062,7 @@ ${build.join('\n')}
       }
       case 'load': {
         if (base) SS.free(base); if (parts) SS.free(...parts.map(p => p.m)); base = null; parts = null; last = null;
-        const r = await SS.loadModel(msg.name, new Uint8Array(msg.bytes));
+        const r = await SS.loadModel(msg.name, new Uint8Array(msg.bytes), { maxTri: 300000, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
         base = r.m; parts = r.colorParts;
         const mesh = SS.toMesh(base), P = SS.prep(mesh), ov = msg.overhang;
         const asIs = SS.analyze(P, [0, 0, 1], ov);
@@ -1906,7 +2079,7 @@ ${build.join('\n')}
       }
       case 'process': {
         if (!base) throw new Error('Prima apri un modello');
-        last = SS.process(base, msg.cuts, { ...msg.opts, parts });
+        last = SS.process(base, msg.cuts, { ...msg.opts, parts, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
         const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
         const items = last.items.map(it => ({ name: it.name, ext: it.ext, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
         return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
@@ -13368,7 +13541,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       V.setStatus(`Apro ${file.name}…`, 'busy');
       try {
         const bytes = await V.readBytes(file);
-        const r = await V.call('load', { name: file.name, bytes, overhang: overhang() }, null, [bytes]);
+        V.setProgress(0.01);
+        const r = await V.call('load', { name: file.name, bytes, overhang: overhang() }, (p) => { if (p.testo) V.setStatus(`Apro ${file.name}: ${p.testo.toLowerCase()}…`, 'busy'); if (p.frac != null) V.setProgress(p.frac); }, [bytes]);
         const b = { min: r.stats.min, max: r.stats.max };
         model = { name: file.name, mesh: r.mesh, flags: r.flags, stats: r.stats, bmin: b.min, bmax: b.max,
           center: [0, 1, 2].map(k => (b.min[k] + b.max[k]) / 2), diag: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) };
@@ -13378,12 +13552,13 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
           + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
           + (s.painted ? `<span class="bad">Colori dipinti a pennello: non li posso separare, i pezzi escono di un colore solo.</span><br>` : '')
-          + (s.simplified ? `Alleggerito a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
+          + (s.simplified ? `<b>Alleggerito</b> da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
           + `Sbalzo da sostenere: <b class="${s.badAsIs > 1 ? 'bad' : ''}">${fmt(s.badAsIs / 100, 1)} cm²</b> così com'è, <b class="${s.badBest > 1 ? 'bad' : ''}">${fmt(s.badBest / 100, 1)} cm²</b> girato nel modo migliore`;
         view = 'model'; renderBar();
         render3D(true); renderCuts(); V.refresh();
         V.setInfo(`${esc(file.name)} · ${dim} mm`);
-        V.setStatus(s.badBest <= 1 ? 'Basta girarlo per stamparlo senza supporti: guarda la vista Piatti.' : 'Modello aperto: in rosso le zone che vogliono i supporti. Prova "Proponi i tagli".', 'ok');
+        const light = s.simplified ? ` Alleggerito da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm).` : '';
+        V.setStatus((s.badBest <= 1 ? 'Basta girarlo per stamparlo senza supporti: guarda la vista Piatti.' : 'Modello aperto: in rosso le zone che vogliono i supporti. Prova "Proponi i tagli".') + light, 'ok');
         await runProcess();
       } catch (e) { console.error(e); V.setStatus(e.message || String(e), 'err'); }
     }
@@ -13393,9 +13568,9 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       if (!model || busy) return;
       remember(null);
       busy = searching = true; V.refresh(); tc && tc.detach();
-      V.setStatus('Cerco i tagli…', 'busy');
+      V.setStatus('Cerco i tagli…', 'busy'); V.setProgress(0.01);
       try {
-        const r = await V.call('search', { opts: searchOpts() }, (p) => V.setStatus(`Cerco i tagli… livello ${p.taglio} di ${p.di}, ${p.prove} prove`, 'busy'));
+        const r = await V.call('search', { opts: searchOpts() }, (p) => { V.setStatus(`Cerco i tagli… livello ${p.taglio} di ${p.di}, ${p.prove} prove`, 'busy'); if (p.frac != null) V.setProgress(p.frac); });
         cuts = r.cuts; selCut = cuts.length ? 0 : -1;
         const i = r.info;
         busy = searching = false;
@@ -13489,7 +13664,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       busy = true; dirty = false; V.refresh();
       V.setStatus('Calcolo pezzi, perni e piatti…', 'busy');
       try {
-        result = await V.call('process', { cuts: cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })), opts: procOpts() });
+        V.setProgress(true);
+        result = await V.call('process', { cuts: cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })), opts: procOpts() }, (p) => { if (p.testo) V.setStatus(p.testo + '…', 'busy'); if (p.frac != null) V.setProgress(p.frac); });
         if (selPiece >= result.pieces.length) selPiece = -1;
         renderResult(); renderCuts(); if (!dragging) render3D(false);
         const bad = result.pieces.reduce((s, p) => s + p.bad, 0);
@@ -15645,7 +15821,14 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
 
   // ================= GENERAZIONE =================
   let G = null, timer = null;
-  function setStatus(t, cls) { const s = $('#status'); s.textContent = t; s.className = 'status ' + (cls || ''); }
+  function setStatus(t, cls) { const s = $('#status'); s.textContent = t; s.className = 'status ' + (cls || ''); if (cls !== 'busy') setProgress(false); }
+  // barra di avanzamento nella barra di stato: frazione 0..1, true = in corso senza misura, false = nascosta
+  function setProgress(f) {
+    const b = $('#pbar'); if (!b) return;
+    b.hidden = f === false;
+    b.classList.toggle('indet', f === true);
+    b.firstElementChild.style.width = typeof f === 'number' ? Math.round(Math.max(0.02, Math.min(1, f)) * 100) + '%' : '';
+  }
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(regen, ms); }
   function regen() {
     if (!G) return;
@@ -16124,7 +16307,7 @@ ${build}</build>
   // contesto passato agli strumenti: la stessa vista 3D, lo stato, il salvataggio dei file
   const V = {
     THREE, scene, camera, controls, renderer, dom: renderer.domElement, view, noGL, cssVar, esc,
-    setStatus, setInfo: (t) => { $('#sbInfo').textContent = t || ''; },
+    setStatus, setProgress, setInfo: (t) => { $('#sbInfo').textContent = t || ''; },
     deliver: (name, data) => deliver(name, data, mimeOf(name)),
     call: wcall, startEngine, readBytes,
     fit(min, max, dir) { fitView(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), dir); },

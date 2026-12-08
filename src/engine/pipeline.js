@@ -5,10 +5,13 @@
   function process(base, cuts, opts) {
     const bed = { w: opts.bed.w, d: opts.bed.d, h: opts.bed.h, margin: 5, gap: 5 };
     const ov = { ...opts.overhang, bedH: bed.h };
+    const say = (frac, testo) => opts.progress && opts.progress({ fase: 'pezzi', frac, testo });
+    say(0.05, 'Taglio i pezzi e faccio i fori dei perni');
     const { pieces, joints } = SS.applyCuts(base, cuts, opts);
     const colored = !!opts.parts, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
     pieces.sort((a, b) => (a.ext - b.ext) || (b.m.volume() - a.m.volume()));
     const out = pieces.map((p, i) => {
+      say(0.3 + 0.6 * i / pieces.length, `Giro i pezzi per la stampa (${i + 1} di ${pieces.length})`);
       const mesh = SS.toMesh(p.m), P = SS.prep(mesh);
       const best = SS.bestOrientation(p.m, P, ov);
       const pm = SS.orientForPrint(mesh, best.u, bed);
@@ -26,6 +29,7 @@
         for (let k = 0; k < count; k++) items.push({ name: `Perno esagonale ${SS.fmt(opts.pins.diam, 2)}×${SS.fmt(len)}`, pin: true, ext: 0, w: pm.w, d: pm.d, pm });
       }
     }
+    say(0.93, 'Metto i pezzi sui piatti');
     // a colori: piatti separati per ogni colore (un solo filamento per piatto); i perni col colore che ha più pezzi
     let nPlates = 0;
     if (colored) {
