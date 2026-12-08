@@ -1,0 +1,200 @@
+// Tagli: applicazione (con i fori dei perni) e ricerca automatica (beam search sui piani candidati).
+// Un taglio è { n: normale unitaria, d: distanza dall'origine, seed: punto sul piano dentro la sezione | null }.
+// Con seed il taglio divide solo il pezzo che contiene quel punto; senza seed divide tutti i pezzi che attraversa.
+(function (root) {
+  const SS = root.SS;
+  const { dot, norm, basis, free, section, interiorPoint, toWorld, inside } = SS;
+
+  function extent(m, n) {
+    const b = m.boundingBox(); let lo = Infinity, hi = -Infinity;
+    for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) { const v = x * n[0] + y * n[1] + z * n[2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    return [lo, hi];
+  }
+  // range preciso lungo n (sui vertici)
+  function meshExtent(mesh, n) {
+    let lo = Infinity, hi = -Infinity; const p = mesh.pos;
+    for (let i = 0; i < p.length; i += 3) { const v = p[i] * n[0] + p[i + 1] * n[1] + p[i + 2] * n[2]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    return [lo, hi];
+  }
+
+  // quali pezzi taglia questo taglio
+  function targets(pieces, cut) {
+    const crossing = pieces.filter(p => { const [lo, hi] = extent(p.m, cut.n); return lo < cut.d && hi > cut.d; });
+    if (!cut.seed || crossing.length <= 1) return crossing;
+    const [e1, e2] = basis(cut.n), sx = dot(e1, cut.seed), sy = dot(e2, cut.seed);
+    let best = null, bestD = Infinity;
+    for (const p of crossing) {
+      const cs = section(p.m, cut.n, cut.d);
+      if (!cs.isEmpty()) {
+        if (inside(cs.toPolygons(), sx, sy)) { free(cs); return [p]; }
+        const b = cs.bounds(), dx = Math.max(b.min[0] - sx, 0, sx - b.max[0]), dy = Math.max(b.min[1] - sy, 0, sy - b.max[1]), dd = Math.hypot(dx, dy);
+        if (dd < bestD) { bestD = dd; best = p; }
+      }
+      free(cs);
+    }
+    return best ? [best] : [];
+  }
+
+  // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
+  function applyCuts(base, cuts, opts = {}) {
+    const minVol = opts.minVol ?? 1;
+    let pieces = base.decompose().map(m => ({ m }));
+    const joints = [];
+    cuts.forEach((cut0, ci) => {
+      const cut = { ...cut0, n: norm(cut0.n) };
+      const joint = { cut: ci, area: 0, pins: [], pieces: 0, warn: '' };
+      for (const P of targets(pieces, cut)) {
+        const cs = section(P.m, cut.n, cut.d), area = cs.area();
+        if (area < 1e-3) { free(cs); continue; }
+        joint.area += area;
+        let m = P.m, holes = null;
+        if (opts.pins && opts.pins.on) {
+          const r = SS.makePins(P.m, cs, cut.n, cut.d, opts.pins);
+          holes = r.solid; joint.pins.push(...r.pins);
+          if (holes) m = P.m.subtract(holes);
+        }
+        free(cs, holes);
+        const [a, b] = m.splitByPlane(cut.n, cut.d);
+        const comps = [...a.decompose(), ...b.decompose()];
+        free(a, b); if (m !== P.m) free(m);
+        const keep = comps.filter(c => { const ok = c.volume() > minVol; if (!ok) free(c); return ok; });
+        if (keep.length < 2) { free(...keep); continue; }
+        free(P.m);
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c })));
+        joint.pieces++;
+      }
+      if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
+      else if (opts.pins && opts.pins.on && !joint.pins.length) joint.warn = 'sezione troppo piccola o sottile per i perni: va incollato';
+      joints.push(joint);
+    });
+    return { pieces, joints };
+  }
+
+  // ---------------- ricerca automatica ----------------
+  function evalPiece(m, opts) {
+    const mesh = SS.toMesh(m), P = SS.prep(mesh);
+    return { m, P, best: SS.bestOrientation(m, P, opts), vol: m.volume() };
+  }
+  function stateScore(pieces, cuts, opts) {
+    let s = 0;
+    for (const p of pieces) s += p.best.bad * 10 + p.best.cost * 0.01;
+    s += (pieces.length - 1) * (opts.piecePenalty ?? 150);
+    for (const c of cuts) if (c.area < (opts.minSection ?? 60)) s += 200;    // taglio piccolo: incastro debole
+    return s;
+  }
+
+  // gruppi di normali delle facce che vogliono i supporti (pesati per area)
+  function badNormals(p, k = 2) {
+    const { nrm, area, T } = p.P, f = p.best.flags, groups = [];
+    for (let t = 0; t < T; t++) {
+      if (f[t] !== 2) continue;
+      const n = [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]];
+      let g = groups.find(g => dot(g.n, n) > 0.97);
+      if (!g) { g = { n, a: 0 }; groups.push(g); }
+      g.a += area[t];
+    }
+    return groups.sort((a, b) => b.a - a.a).slice(0, k).map(g => g.n);
+  }
+  // livelli lungo n dove stanno le facce a sbalzo: tagliare lì stacca la parte a sbalzo
+  function badLevels(p, n, k = 3) {
+    const { mesh: { pos, tri }, area, T } = p.P, f = p.best.flags, lv = [];
+    for (let t = 0; t < T; t++) {
+      if (f[t] !== 2) continue;
+      let lo = Infinity, hi = -Infinity;
+      for (let j = 0; j < 3; j++) { const i = tri[t * 3 + j] * 3, v = pos[i] * n[0] + pos[i + 1] * n[1] + pos[i + 2] * n[2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+      lv.push({ lo, hi, a: area[t] });
+    }
+    lv.sort((a, b) => a.lo - b.lo);
+    const cl = [];
+    for (const l of lv) { const c = cl[cl.length - 1]; if (c && l.lo <= c.hi + 1) { c.hi = Math.max(c.hi, l.hi); c.a += l.a; } else cl.push({ ...l }); }
+    return cl.sort((a, b) => b.a - a.a).slice(0, k).flatMap(c => [c.lo, c.hi]);
+  }
+  function candidatePlanes(p, opts) {
+    const ns = [];
+    const push = (n) => { n = norm(n); if (n[0] + n[1] + n[2] < 0) n = [-n[0], -n[1], -n[2]]; if (!ns.some(o => Math.abs(dot(o, n)) > 0.985)) ns.push(n); };
+    [[1, 0, 0], [0, 1, 0], [0, 0, 1], p.best.u, ...badNormals(p)].forEach(push);
+    const S = opts.samples ?? 8, out = [];
+    for (const n of ns) {
+      const [lo, hi] = meshExtent(p.P.mesh, n), span = hi - lo;
+      if (span < 4) continue;
+      const ds = [];
+      for (let k = 1; k <= S; k++) ds.push(lo + span * k / (S + 1));
+      for (const v of badLevels(p, n)) ds.push(v, v - 0.3, v + 0.3);
+      const seen = [];
+      for (const d of ds) if (d > lo + 1.5 && d < hi - 1.5 && !seen.some(s => Math.abs(s - d) < 0.25)) { seen.push(d); out.push({ n, d }); }
+    }
+    return out;
+  }
+
+  function search(base, opts = {}, progress = () => {}) {
+    const t0 = Date.now(), limit = (opts.timeLimit ?? 60) * 1000;
+    const maxCuts = opts.maxCuts ?? 4, beamW = opts.beam ?? 3, tolBad = opts.tolBad ?? 1;
+    // per la ricerca basta un modello semplificato
+    // per la ricerca basta un modello più leggero, ma con tolleranza bassa: semplificando troppo cambiano gli sbalzi
+    // e lo si usa solo se vede gli stessi sbalzi dell'originale (semplificando, una superficie può spezzarsi in strisce che sembrano stampabili)
+    const badOf = (m) => { let b = 0; for (const c of m.decompose()) { if (c.volume() > 1) b += SS.bestOrientation(c, SS.prep(SS.toMesh(c)), opts).bad; free(c); } return b; };
+    let proxy = base;
+    if (base.numTri() > 150000 && base.simplify) {
+      const ref = badOf(base);
+      for (const tol of [0.04, 0.02, 0.06, 0.01]) {
+        const s = base.simplify(tol), b = badOf(s);
+        if (s.numTri() < base.numTri() * 0.8 && Math.abs(b - ref) <= Math.max(10, ref * 0.1)) { proxy = s; break; }
+        free(s);
+      }
+    }
+    const total = proxy.volume(), minVol = Math.max(opts.minPieceVol ?? 300, total * 0.003);
+    const created = new Set();
+    const rootPieces = proxy.decompose().filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
+    const root = { pieces: rootPieces, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
+    let best = root, beam = [root], evals = 0, stoppedForTime = false;
+    const totalWork = maxCuts;
+
+    for (let depth = 0; depth < maxCuts; depth++) {
+      const children = [];
+      for (const s of beam) {
+        const worst = s.pieces.filter(p => p.best.bad > tolBad).sort((a, b) => b.best.bad - a.best.bad).slice(0, 2);
+        for (const p of worst) {
+          for (const pl of candidatePlanes(p, opts)) {
+            if (Date.now() - t0 > limit) { stoppedForTime = true; break; }
+            const cs = section(p.m, pl.n, pl.d), area = cs.area();
+            if (area < 5) { free(cs); continue; }
+            const [sx, sy] = interiorPoint(cs); free(cs);
+            const [a, b] = p.m.splitByPlane(pl.n, pl.d);
+            const comps = [...a.decompose(), ...b.decompose()]; free(a, b);
+            if (comps.length < 2 || comps.some(c => c.volume() < minVol)) { free(...comps); continue; }
+            comps.forEach(c => created.add(c));
+            const np = comps.map(c => evalPiece(c, opts)); evals++;
+            const cut = { n: pl.n, d: pl.d, seed: toWorld(pl.n, pl.d, sx, sy), area };
+            const st = { pieces: s.pieces.filter(q => q !== p).concat(np), cuts: s.cuts.concat([cut]) };
+            st.score = stateScore(st.pieces, st.cuts, opts);
+            children.push(st);
+          }
+          progress({ fase: 'ricerca', taglio: depth + 1, di: totalWork, prove: evals, migliore: best.score });
+        }
+      }
+      if (!children.length) break;
+      children.sort((a, b) => a.score - b.score);
+      // beam: i migliori, evitando doppioni quasi uguali
+      const nb = [];
+      for (const c of children) { if (nb.length >= beamW) break; if (!nb.some(o => Math.abs(o.score - c.score) < 1e-6)) nb.push(c); }
+      beam = nb;
+      if (beam[0].score < best.score) best = beam[0];
+      // libera i manifold che non servono più
+      const alive = new Set();
+      for (const s of beam.concat([best])) for (const p of s.pieces) alive.add(p.m);
+      for (const m of created) if (!alive.has(m)) { free(m); created.delete(m); }
+      if (stoppedForTime || !beam.some(s => s.pieces.some(p => p.best.bad > tolBad))) break;
+    }
+    const result = {
+      cuts: best.cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })),
+      score: best.score, pieces: best.pieces.length,
+      bad: best.pieces.reduce((s, p) => s + p.best.bad, 0), rootBad: root.pieces.reduce((s, p) => s + p.best.bad, 0),
+      evals, stoppedForTime, ms: Date.now() - t0,
+    };
+    for (const m of created) free(m);
+    if (proxy !== base) free(proxy);
+    return result;
+  }
+
+  Object.assign(SS, { extent, meshExtent, targets, applyCuts, evalPiece, candidatePlanes, search });
+})(typeof globalThis !== 'undefined' ? globalThis : this);

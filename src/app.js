@@ -1197,11 +1197,19 @@
   ];
   const groupOf = (mode) => GROUPS.find(g => g.modes.includes(mode)) || GROUPS[0];
 
+  // strumento attivo: 'gen' (generatore), 'cut' (Taglia), 'tex' (Texture); TOOLS si riempie all'avvio
+  let tool = 'gen';
+  const TOOLS = {};
+
   // ================= STATO =================
   const LS = 'gp3d.v1';
   let state = { mode: 'bin', values: {}, open: 0.35 };
   try { const s = JSON.parse(localStorage.getItem(LS) || 'null'); if (s && MODES[s.mode]) state = Object.assign(state, s); } catch (e) {}
   const save = () => { try { localStorage.setItem(LS, JSON.stringify(state)); } catch (e) {} };
+  // Annulla/Ripeti del generatore: prima di ogni modifica si salvano i valori del tipo di oggetto
+  const genHist = new SPWB.History(100);
+  const genSnap = (mode) => ({ mode: mode || state.mode, v: state.values[mode || state.mode] ? JSON.parse(JSON.stringify(state.values[mode || state.mode])) : null });
+  const remember = (key, mode) => genHist.push(genSnap(mode), key);
   function values(mode) {
     const v = {};
     for (const p of MODES[mode].params) {
@@ -1304,6 +1312,7 @@
         const apply = (val, extra) => {
           const cur2 = Object.assign({}, values(state.mode), { [p.id]: val }, extra || {});
           const upd = cur2.tavolozza === 'disegno' ? artPal(cur2, p.palKey) : null;
+          remember('svg:' + p.id);
           Object.assign((state.values[state.mode] ||= {}), { [p.id]: val }, extra || {}, upd || {});
           // disegno nuovo (o sfondo tolto/rimesso): se è troppo piccolo per stamparne i dettagli lo porto alla misura minima stampabile
           let grown = null;
@@ -1371,6 +1380,7 @@
           const cv = values(state.mode), d = b.dataset.d;
           if (p.move) {
             const upd = d === 'c' ? p.center(cv) : p.move(cv, ...d.split(',').map(Number));
+            remember('pad:' + p.id);
             Object.assign((state.values[state.mode] ||= {}), upd);
             save(); renderParams(); schedule(60);
             return;
@@ -1452,6 +1462,7 @@
     panel.querySelectorAll('details.sec').forEach(d => { d.hidden = ![...d.querySelectorAll('.row')].some(r => !r.hidden); });
   }
   function set(p, val, soft) {
+    remember('p:' + state.mode + ':' + p.id);
     (state.values[state.mode] ||= {})[p.id] = val;
     if (p.onSet) { const upd = p.onSet(val, values(state.mode)); if (upd) { Object.assign(state.values[state.mode], upd); save(); renderParams(); schedule(60); return; } }
     save(); updateVisibility(); schedule(soft ? 350 : 60);
@@ -1472,7 +1483,25 @@
   }
   renderer.localClippingEnabled = true;
   const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  let sectionOn = false;
+  let sectionOn = false, secAxis = ['x', 'y', 'z'].includes(state.secAxis) ? state.secAxis : 'y', secFrac = isFinite(state.secPos) ? +state.secPos : 0.5, secBox = null;
+  // piano di sezione lungo X, Y o Z a una frazione dell'ingombro; con Z si guarda dall'alto (resta la parte sotto)
+  const AX = { x: 0, y: 1, z: 2 };
+  function setClip(bb) {
+    if (bb) secBox = bb.clone();
+    if (!secBox || secBox.isEmpty()) return;
+    const k = AX[secAxis], lo = secBox.min.getComponent(k), hi = secBox.max.getComponent(k), at = lo + (hi - lo) * secFrac;
+    const n = new THREE.Vector3(); n.setComponent(k, secAxis === 'z' ? -1 : 1);
+    clipPlane.set(n, secAxis === 'z' ? at : -at);
+    placeCaps(at);
+  }
+  function placeCaps(at) {
+    const k = AX[secAxis];
+    for (const c of modelGroup.children) if (c.userData.cap) {
+      c.rotation.set(secAxis === 'y' ? Math.PI / 2 : 0, secAxis === 'x' ? Math.PI / 2 : 0, 0);
+      const w = secBox.getCenter(new THREE.Vector3()); w.setComponent(k, at);
+      c.position.copy(w.sub(modelGroup.position));
+    }
+  }
   const clipList = () => sectionOn ? [clipPlane] : [];
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   view.appendChild(renderer.domElement);
@@ -1518,8 +1547,9 @@
   // (per i generatori Gridfinity il passo è quello della griglia, 42 mm)
   let gridStep = 10;
   function makeGrid(bb) {
-    if (gridObj) { scene.remove(gridObj); gridObj.traverse(o => { o.geometry && o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); }
-    const gf = ['bin', 'cab', 'base'].includes(state.mode);
+    if (gridObj) { scene.remove(gridObj); gridObj.traverse(o => { o.geometry && o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); gridObj = null; }
+    if (!bb) return;
+    const gf = tool === 'gen' && ['bin', 'cab', 'base'].includes(state.mode);
     const P = gf ? 42 : 10, M = gf ? 42 : 50; gridStep = P;
     const x0 = Math.floor((Math.min(bb.min.x, 0) - 2 * P) / M) * M, x1 = Math.ceil((Math.max(bb.max.x, 0) + 2 * P) / M) * M;
     const y0 = Math.floor((Math.min(bb.min.y, 0) - 2 * P) / M) * M, y1 = Math.ceil((Math.max(bb.max.y, 0) + 2 * P) / M) * M;
@@ -1554,8 +1584,9 @@
   function makeDims() {
     if (dimsObj) { scene.remove(dimsObj); dimsObj.traverse(o => { o.geometry && o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); dimsObj = null; }
     if (!dimsOn) return;
-    const bb = new THREE.Box3();
-    for (const g of modelGroup.children) { const pt = g.userData.part; if (pt && pt.role !== 'ghost' && pt.role !== 'model') bb.expandByObject(g); }
+    let bb = new THREE.Box3();
+    if (tool !== 'gen') { const t = TOOLS[tool]; bb = t && t.box ? t.box() : null; if (!bb) return; }
+    else for (const g of modelGroup.children) { const pt = g.userData.part; if (pt && pt.role !== 'ghost' && pt.role !== 'model') bb.expandByObject(g); }
     if (bb.isEmpty()) return;
     const sz = bb.getSize(new THREE.Vector3()), L = Math.max(sz.x, sz.y, sz.z), off = Math.max(4, L * 0.1), tick = off * 0.35, h = Math.max(3, L * 0.07);
     const col = cssVar('--accent') || '#1f5fbf', pos = [];
@@ -1606,6 +1637,7 @@
   let fitted = null;
   let capIndex = 0, caps = [];
   function showResult(res) {
+    if (tool !== 'gen') { current = res; return; }          // con un altro strumento aperto si mostra al ritorno
     for (const c of [...modelGroup.children]) { modelGroup.remove(c); if (c.userData.cap) c.material.dispose(); }
     capIndex = 0; caps = [];
     current = res;
@@ -1645,11 +1677,12 @@
     for (const { k, part } of caps) {
       const cap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ color: materialFor(part).color, roughness: 0.8, metalness: 0, side: THREE.DoubleSide,
         stencilWrite: true, stencilRef: 0, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp, stencilZPass: THREE.ReplaceStencilOp }));
-      cap.rotation.x = Math.PI / 2; cap.position.set(ctr.x, 0, ctr.z); cap.scale.set(span, span, 1);
+      cap.scale.set(span, span, 1);
       cap.renderOrder = k * 3 + 2; cap.userData.cap = true;
       cap.onAfterRender = (r) => r.clearStencil();
       modelGroup.add(cap);
     }
+    setClip(bbAll);
     const size = bb.getSize(new THREE.Vector3());
     makeGrid(bbAll);
     makeDims();
@@ -1671,6 +1704,8 @@
     const rp = real(res.parts), bad = rp.find(p => p.mesh.status !== 'NoError');
     const ghosts = res.parts.filter(p => p.role === 'ghost').length, models = res.parts.some(p => p.role === 'model');
     const nU = printUnits(res.parts).length, nC = new Set(rp.map(p => p.color).filter(Boolean)).size;
+    const nTri = rp.reduce((t, p) => t + p.mesh.tri.length / 3, 0), sz3 = bb.getSize(new THREE.Vector3()), f1 = (x) => (Math.round(x * 10) / 10).toString().replace('.', ',');
+    if (tool === 'gen') $('#sbInfo').textContent = `${f1(sz3.x)} × ${f1(sz3.y)} × ${f1(sz3.z)} mm · ${vol.toFixed(1).replace('.', ',')} cm³ · ${Math.round(nTri).toLocaleString('it-IT')} triangoli`;
     setStatus(bad ? 'Geometria con errori: prova a cambiare i valori' : (nU === 1 ? '1 pezzo pronto' : `${nU} pezzi pronti`) + (nC > 1 ? ` · ${nC} colori` : '') + (ghosts ? ' · in azzurro gli oggetti di esempio' : '') + (models ? ' · a destra montata, solo da guardare' : '') + ` · griglia ${gridStep} mm`, bad ? 'err' : 'ok');
   }
   function applyOpen() {
@@ -1695,7 +1730,26 @@
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
   new ResizeObserver(resize).observe(view);
-  (function loop() { requestAnimationFrame(loop); controls.update(); renderer.render(scene, camera); })();
+  // viste rapide: la camera gira intorno al centro alla stessa distanza, in un quarto di secondo
+  const VIEWS = { front: [0, -1, 0.0001], back: [0, 1, 0.0001], left: [-1, 0, 0.0001], right: [1, 0, 0.0001], top: [0, -0.0001, 1], iso: [-0.55, -0.95, 0.75] };
+  let anim = null;
+  function viewDir(dir) {
+    const t = controls.target.clone(), dist = camera.position.distanceTo(t);
+    anim = { a: camera.position.clone().sub(t).normalize(), b: new THREE.Vector3(...dir).normalize(), t, dist, t0: performance.now() };
+  }
+  const frameHooks = new Set();
+  (function loop(now) {
+    requestAnimationFrame(loop);
+    if (anim) {
+      const k = Math.min(1, ((now || performance.now()) - anim.t0) / 260), e = k * k * (3 - 2 * k);
+      const d = anim.a.clone().lerp(anim.b, e); if (d.lengthSq() < 1e-6) d.copy(anim.b);
+      camera.position.copy(anim.t).addScaledVector(d.normalize(), anim.dist); camera.lookAt(anim.t);
+      if (k >= 1) anim = null;
+    }
+    controls.update();
+    for (const f of frameHooks) f();
+    renderer.render(scene, camera);
+  })();
 
   // ================= GENERAZIONE =================
   let G = null, timer = null;
@@ -1926,8 +1980,8 @@ ${build}</build>
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
     setStatus('Scaricato ' + name, 'ok');
   }
-  $('#exp3mf').addEventListener('click', () => { if (current) deliver(fileBase() + '.3mf', build3MF(current, fileBase()), 'model/3mf'); });
-  $('#expstl').addEventListener('click', () => { if (current) deliver(fileBase() + '.stl', buildSTL(current), 'model/stl'); });
+  const genExport3MF = () => { if (current) deliver(fileBase() + '.3mf', build3MF(current, fileBase()), 'model/3mf'); };
+  const genExportSTL = () => { if (current) deliver(fileBase() + '.stl', buildSTL(current), 'model/stl'); };
   if (inArtifact) { $('#exp3mf').title = 'Scarica uno zip con dentro il file .3mf'; $('#expstl').title = 'Scarica uno zip con dentro il file .stl'; }
 
   // ================= NAVIGAZIONE =================
@@ -1944,17 +1998,22 @@ ${build}</build>
   function go(mode) { wanted = mode; if (location.hash.slice(1) !== hashFor(mode)) location.hash = hashFor(mode); else route(); }
   let inHome = true;
   let fileH = null;                                           // ultimo file salvato o aperto: { mode, name }, si vede nell'header
+  let lastGenHash = '';
   function route() {
     const h = location.hash.slice(1);
+    const t = h === 'taglia' ? 'cut' : h === 'texture' ? 'tex' : 'gen';
     let mode = null;
-    for (const g of GROUPS) {
+    if (t === 'gen') for (const g of GROUPS) {
       if (h === g.id) mode = wanted && g.modes.includes(wanted) ? wanted : g.modes[0];
       for (const m of g.modes) if (h === `${g.id}-${m}`) mode = m;
     }
     wanted = null;
-    inHome = !mode;
-    $('#home').hidden = !inHome; $('#genView').hidden = inHome; $('#crumbs').hidden = inHome; $('#actions').hidden = inHome;
-    $('#fmSaveAs').disabled = inHome; showFileName();
+    inHome = t === 'gen' && !mode;
+    if (t === 'gen') lastGenHash = h;
+    setTool(t);
+    $('#home').hidden = !inHome; $('#genView').hidden = inHome; $('#crumbs').hidden = t !== 'gen' || inHome; $('#actions').hidden = inHome;
+    showFileName(); SPWB.refresh();
+    if (t !== 'gen') { requestAnimationFrame(resize); return; }
     if (inHome) { renderThumbs(); return; }
     if (mode !== state.mode || !current) { state.mode = mode; save(); renderParams(); fitted = null; schedule(0); } else renderHeader();
     requestAnimationFrame(resize);
@@ -2026,7 +2085,18 @@ ${build}</build>
   }
 
   // ================= EVENTI =================
-  $('#reset').addEventListener('click', () => { delete state.values[state.mode]; save(); renderParams(); schedule(0); });
+  function resetValues() { remember(null); delete state.values[state.mode]; save(); renderParams(); schedule(0); }
+  $('#reset').addEventListener('click', resetValues);
+  function genUndo(redo) {
+    const cur = genSnap(), s = redo ? genHist.redo(cur) : genHist.undo(cur);
+    if (s === undefined) return;
+    // la situazione salvata può essere di un altro tipo di oggetto: la riporto lì
+    if (s.mode !== state.mode) { const c2 = genSnap(s.mode); (redo ? genHist.u : genHist.r).splice(-1, 1, c2); }
+    if (s.v) state.values[s.mode] = s.v; else delete state.values[s.mode];
+    save();
+    if (s.mode !== state.mode) go(s.mode); else { renderParams(); schedule(0); }
+    setStatus(redo ? 'Ripetuto' : 'Annullato', 'ok');
+  }
   // chiude tutte le sezioni, anche la prima e quella del proprio SVG
   $('#foldSecs').addEventListener('click', () => { (state.openSecs ||= {})[state.mode] = []; save(); document.querySelectorAll('#params details.sec').forEach(d => { d.open = false; }); state.openSecs[state.mode] = []; save();
     const as = $('aside'); as.scrollTop = 0; if (as.getBoundingClientRect().top < 0) as.scrollIntoView({ block: 'start' });   // sul telefono scorre la pagina: torno all'inizio dei parametri
@@ -2038,7 +2108,7 @@ ${build}</build>
   const fileData = (name) => new TextEncoder().encode(JSON.stringify({ splab: 1, mode: state.mode, name, values: values(state.mode) }, null, 1));
   const baseName = (n) => String(n).replace(/\.json$/i, '').slice(0, 60);
   function showFileName() {
-    const on = !inHome && fileH && fileH.mode === state.mode, el = $('#fmCur');
+    const on = !inHome && tool === 'gen' && fileH && fileH.mode === state.mode, el = $('#fmCur');
     el.hidden = !on; if (on) { el.textContent = fileH.name + '.json'; el.title = 'File salvato o aperto: ' + fileH.name + '.json'; }
   }
   function setFile(name) { fileH = { mode: state.mode, name }; showFileName(); }
@@ -2061,7 +2131,7 @@ ${build}</build>
   });
   $('#fmNo').addEventListener('click', () => $('#fmDlg').close());
   async function saveAs() {
-    if (inHome) return;
+    if (inHome || tool !== 'gen') return;
     const def = fileH && fileH.mode === state.mode ? fileH.name : fileBase();
     if (!canPick) {
       const dlg = $('#fmDlg'), inp = $('#fmName');
@@ -2080,6 +2150,7 @@ ${build}</build>
     let d = null; try { d = JSON.parse(String(text || '')); } catch (err) { d = null; }
     if (!d || !d.values || !MODES[d.mode]) { setStatus('Il file non contiene impostazioni di SP Lab', 'err'); return; }
     const name = baseName(fname);
+    remember(null, d.mode);
     state.values[d.mode] = JSON.parse(JSON.stringify(d.values));
     fileH = { mode: d.mode, name };
     save();
@@ -2100,25 +2171,9 @@ ${build}</build>
     rd.onload = () => loadText(rd.result, f.name);
     rd.readAsText(f);
   });
-  const showFileMenu = (on) => { $('#fileMenu').hidden = !on; $('#fileBtn').setAttribute('aria-expanded', on); if (on) $('#fileMenu button:not(:disabled)').focus(); };
-  $('#fileBtn').addEventListener('click', () => showFileMenu($('#fileMenu').hidden));
-  document.addEventListener('click', (e) => { if (!e.target.closest('.filemenu')) showFileMenu(false); });
-  for (const [id, fn] of [['#fmSaveAs', saveAs], ['#fmOpen', openFile]]) $(id).addEventListener('click', () => { showFileMenu(false); fn(); });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('#fileMenu').hidden) { showFileMenu(false); $('#fileBtn').focus(); return; }
-    if (!(e.metaKey || e.ctrlKey) || e.altKey || $('#fmDlg').open) return;
-    const k = e.key.toLowerCase();
-    if (k === 's') { e.preventDefault(); saveAs(); }
-    else if (k === 'o' && !e.shiftKey) { e.preventDefault(); openFile(); }
-  });
-  $('#section').addEventListener('click', () => { sectionOn = !sectionOn; $('#section').setAttribute('aria-pressed', sectionOn); if (current) showResult(current); });
-  $('#dims').setAttribute('aria-pressed', dimsOn);
-  $('#dims').addEventListener('click', () => { dimsOn = !dimsOn; state.misure = dimsOn; save(); $('#dims').setAttribute('aria-pressed', dimsOn); makeDims(); });
-  $('#fit').addEventListener('click', () => { fitted = null; if (current) showResult(current); });
   // riquadro delle informazioni: si apre col pulsante in alto a destra, così non copre l'anteprima
-  const showInfo = (on) => { state.info = on; $('#infoPanel').hidden = !on; $('#infoBtn').setAttribute('aria-pressed', on); save(); };
-  $('#infoBtn').addEventListener('click', () => showInfo(!state.info));
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.info) showInfo(false); });
+  const showInfo = (on) => { state.info = on; $('#infoPanel').hidden = !on || tool !== 'gen'; save(); SPWB.refresh(); };
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.info && !document.querySelector('dialog[open]')) showInfo(false); });
   showInfo(!!state.info);
   const openIn = $('#open'); openIn.value = state.open;
   openIn.addEventListener('input', () => { state.open = +openIn.value; applyOpen(); save(); });
@@ -2127,6 +2182,178 @@ ${build}</build>
   mq.addEventListener && mq.addEventListener('change', retheme);
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
+  // ================= STRUMENTI (Taglia, Texture) =================
+  // La geometria pesante gira in un Web Worker, avviato la prima volta che serve. Se non parte entro 8 s
+  // (Safari con la pagina aperta dal disco) lo stesso codice gira nella pagina.
+  let worker = null, wseq = 0, engineP = null, wready = false;
+  const pending = new Map();
+  function onWMsg(d) {
+    const p = pending.get(d.id); if (!p) return;
+    if (d.type === 'progress') { p.progress && p.progress(d); return; }
+    pending.delete(d.id);
+    if (d.type === 'error') p.reject(new Error(d.message)); else p.resolve(d);
+  }
+  function wpost(type, data, progress, transfer) {
+    const id = ++wseq;
+    return new Promise((resolve, reject) => { pending.set(id, { resolve, reject, progress }); worker.postMessage(Object.assign({ id, type }, data), transfer || []); });
+  }
+  function inlineWorker() {
+    if (!window.SSWorker) (0, eval)(document.getElementById('engine-src').textContent);
+    return { inline: true, postMessage(msg) { setTimeout(() => window.SSWorker.handle(msg, (d) => onWMsg(d)).catch(err => onWMsg({ id: msg.id, type: 'error', message: err.message || String(err) })), 30); } };
+  }
+  const wasmCopy = () => Uint8Array.from(atob(window.__MANIFOLD_WASM__), c => c.charCodeAt(0));
+  function toInline() {
+    if (worker && worker.inline) return wpost('init', { wasm: wasmCopy() });
+    try { worker && worker.terminate && worker.terminate(); } catch (e) {}
+    for (const [, p] of pending) p.reject(new Error('worker non disponibile'));
+    pending.clear(); worker = inlineWorker();
+    return wpost('init', { wasm: wasmCopy() });
+  }
+  function startEngine() {
+    if (engineP) return engineP;
+    engineP = (async () => {
+      const src = document.getElementById('engine-src').textContent;
+      try {
+        // #prova-senza-worker: worker muto, per provare il passaggio alla pagina (come in Safari da file://)
+        worker = new Worker(URL.createObjectURL(new Blob([/prova-senza-worker/.test(location.search + location.hash) ? '' : src], { type: 'text/javascript' })));
+        worker.onmessage = (e) => onWMsg(e.data);
+        worker.onerror = (e) => { console.warn('worker', e && e.message); };
+        await Promise.race([wpost('init', { wasm: wasmCopy() }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]);
+      } catch (e) { console.warn('motore nella pagina:', e && e.message); await toInline(); }
+      wready = true;
+    })();
+    return engineP;
+  }
+  async function wcall(type, data, progress, transfer) { await startEngine(); return wpost(type, data || {}, progress, transfer); }
+  // lettura dei file: Safari da file:// a volte non legge con arrayBuffer(), si riprova con FileReader
+  const readBytes = (file) => file.arrayBuffer().catch(() => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(new Error('Non riesco a leggere il file: ' + (r.error && r.error.message || ''))); r.readAsArrayBuffer(file); }));
+  const mimeOf = (n) => ({ '.3mf': 'model/3mf', '.stl': 'model/stl', '.zip': 'application/zip', '.json': 'application/json' }[(n.match(/\.[a-z0-9]+$/i) || [''])[0].toLowerCase()] || 'application/octet-stream');
+
+  // contesto passato agli strumenti: la stessa vista 3D, lo stato, il salvataggio dei file
+  const V = {
+    THREE, scene, camera, controls, renderer, dom: renderer.domElement, view, noGL, cssVar, esc,
+    setStatus, setInfo: (t) => { $('#sbInfo').textContent = t || ''; },
+    deliver: (name, data) => deliver(name, data, mimeOf(name)),
+    call: wcall, startEngine, readBytes,
+    fit(min, max, dir) { fitView(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), dir); },
+    grid: (bb) => makeGrid(bb), dims: () => makeDims(), viewDir, frameHooks,
+    clipPlanes: () => (sectionOn ? [clipPlane] : []),
+    sectionChanged: () => { if (tool !== 'gen') { const b = TOOLS[tool].box && TOOLS[tool].box(); if (b) setClip(b); } },
+    toolBar: $('#toolBar'), refresh: () => SPWB.refresh(), ui: SPWB.ui, ask: SPWB.ask, History: SPWB.History,
+    meshInput: $('#meshInput'), active: (t) => tool === t,
+  };
+
+  // cambio di strumento: ognuno ha il suo pannello e i suoi oggetti nella stessa vista; la camera si ricorda per strumento
+  const camStore = {};
+  function setTool(t) {
+    if (t === tool) return;
+    camStore[tool] = { p: camera.position.clone(), t: controls.target.clone(), near: camera.near, far: camera.far };
+    if (tool !== 'gen' && TOOLS[tool]) TOOLS[tool].deactivate();
+    tool = t;
+    modelGroup.visible = t === 'gen';
+    $('#genPane').hidden = t !== 'gen'; $('#cutPane').hidden = t !== 'cut'; $('#texPane').hidden = t !== 'tex';
+    $('#openWrap').hidden = t !== 'gen' || (state.mode !== 'cab' && state.mode !== 'lego');
+    $('#infoPanel').hidden = t !== 'gen' || !state.info;
+    $('#toolBar').innerHTML = ''; $('#sbInfo').textContent = '';
+    renderer.clippingPlanes = t !== 'gen' && sectionOn ? [clipPlane] : [];
+    if (t === 'gen') { makeGrid(null); if (current) showResult(current); }
+    else TOOLS[t].activate();
+    const c = camStore[t];
+    if (c) { camera.position.copy(c.p); controls.target.copy(c.t); camera.near = c.near; camera.far = c.far; camera.updateProjectionMatrix(); controls.update(); }
+    if (t !== 'gen') V.sectionChanged();
+    makeDims();
+  }
+  const goTool = (t) => {
+    if (t === 'gen') { location.hash = lastGenHash || ''; if (!lastGenHash) route(); return; }
+    location.hash = t === 'cut' ? 'taglia' : 'texture';
+  };
+
+  // ================= COMANDI, MENU E SCORCIATOIE =================
+  const T = () => (tool !== 'gen' ? TOOLS[tool] : null);
+  const C = SPWB.add;
+  C('open', { label: () => (tool === 'gen' ? 'Apri impostazioni…' : 'Apri modello STL o 3MF…'), key: 'Mod+O', run: () => (T() ? T().openDialog() : openFile()) });
+  C('save', { label: 'Salva impostazioni con nome…', key: 'Mod+S', enabled: () => tool === 'gen' && !inHome, hidden: () => tool !== 'gen', run: saveAs });
+  C('export3mf', { label: () => (tool === 'cut' ? 'Esporta 3MF con i piatti' : 'Esporta 3MF'), key: 'Mod+E', enabled: () => (T() ? T().canExport() : !inHome && !!current), run: () => (T() ? T().export3mf() : genExport3MF()) });
+  C('exportStl', { label: () => (tool === 'cut' ? 'Esporta STL, uno per piatto (zip)' : 'Esporta STL'), key: 'Mod+Shift+E', enabled: () => (T() ? T().canExport() : !inHome && !!current), run: () => (T() ? T().exportStl() : genExportSTL()) });
+  C('undo', { label: 'Annulla', key: 'Mod+Z', inFields: false, enabled: () => (T() ? T().canUndo() : genHist.canUndo), run: () => (T() ? T().undo() : genUndo(false)) });
+  C('redo', { label: 'Ripeti', key: 'Mod+Shift+Z', alt: ['Mod+Y'], inFields: false, enabled: () => (T() ? T().canRedo() : genHist.canRedo), run: () => (T() ? T().redo() : genUndo(true)) });
+  C('reset', { label: 'Ripristina i valori iniziali', enabled: () => tool === 'gen' && !inHome, hidden: () => tool !== 'gen', run: resetValues });
+  const hasView = () => !inHome;
+  for (const [id, label, key, dir] of [['viewFront', 'Vista di fronte', '1', 'front'], ['viewBack', 'Vista da dietro', '2', 'back'], ['viewLeft', 'Vista da sinistra', '3', 'left'], ['viewRight', 'Vista da destra', '4', 'right'], ['viewTop', 'Vista dall\'alto', '5', 'top'], ['viewIso', 'Vista in prospettiva', '6', 'iso']])
+    C(id, { label, key, enabled: hasView, run: () => viewDir(VIEWS[dir]) });
+  C('fit', { label: 'Centra la vista', key: 'F', enabled: hasView, run: () => { if (T()) T().fit(); else { fitted = null; if (current) showResult(current); } } });
+  C('section', { label: 'Sezione', key: 'S', enabled: hasView, checked: () => sectionOn, run: () => {
+    sectionOn = !sectionOn; $('#secWrap').hidden = !sectionOn;
+    if (tool === 'gen') { renderer.clippingPlanes = []; if (current) showResult(current); }
+    else { renderer.clippingPlanes = sectionOn ? [clipPlane] : []; V.sectionChanged(); }
+  } });
+  C('dims', { label: 'Misure', key: 'M', enabled: hasView, checked: () => dimsOn, run: () => { dimsOn = !dimsOn; state.misure = dimsOn; save(); makeDims(); } });
+  C('info', { label: 'Informazioni', key: 'I', enabled: () => tool === 'gen' && !inHome, hidden: () => tool !== 'gen', checked: () => !!state.info, run: () => showInfo(!state.info) });
+  const THEME_KEY = 'splab.theme';
+  const setTheme = (t) => { if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); try { localStorage.setItem(THEME_KEY, t); } catch (e) {} };
+  const curTheme = () => document.documentElement.getAttribute('data-theme') || 'auto';
+  try { const t = localStorage.getItem(THEME_KEY); if (t === 'light' || t === 'dark') setTheme(t); } catch (e) {}
+  C('themeAuto', { label: 'Tema come il sistema', checked: () => curTheme() === 'auto', run: () => setTheme('auto') });
+  C('themeLight', { label: 'Tema chiaro', checked: () => curTheme() === 'light', run: () => setTheme('light') });
+  C('themeDark', { label: 'Tema scuro', checked: () => curTheme() === 'dark', run: () => setTheme('dark') });
+  C('toolGen', { label: 'Genera', key: 'Alt+1', checked: () => tool === 'gen', run: () => goTool('gen') });
+  C('toolCut', { label: 'Taglia senza supporti', key: 'Alt+2', checked: () => tool === 'cut', run: () => goTool('cut') });
+  C('toolTex', { label: 'Texture', key: 'Alt+3', checked: () => tool === 'tex', run: () => goTool('tex') });
+  C('home', { label: 'Tutti i generatori', run: () => { location.hash = ''; } });
+  C('keys', { label: 'Scorciatoie da tastiera', key: 'Slash', run: () => SPWB.ask('Scorciatoie da tastiera', SPWB.shortcutsHTML([
+    ['File', ['open', 'save', 'export3mf', 'exportStl']], ['Modifica', ['undo', 'redo', 'cutDelete', 'cutPropose']],
+    ['Vista', ['viewFront', 'viewBack', 'viewLeft', 'viewRight', 'viewTop', 'viewIso', 'fit', 'section', 'dims', 'info']],
+    ['Strumenti', ['toolGen', 'toolCut', 'toolTex']], ['Texture', ['texBrush', 'texBrushSmaller', 'texBrushBigger']]]) + `<p class="note">${SPWB.isMac ? '' : 'Ctrl al posto di ⌘. '}Le lettere da sole non valgono mentre scrivi in un campo.</p>`, [['ok', 'Chiudi', true]]) });
+  C('guide', { label: 'Come si usa', run: () => SPWB.ask('Come si usa SP Lab', `
+    <h4>Genera</h4><p>Scegli un oggetto nella pagina iniziale, regola le misure a sinistra e scarica il 3MF. Le impostazioni si salvano in un file .json (File › Salva) e si riaprono con File › Apri.</p>
+    <h4>Taglia senza supporti</h4><p>Apri un tuo STL o 3MF: in rosso le parti che vorrebbero i supporti. "Proponi i tagli" cerca dove dividerlo; ogni taglio si sposta col cursore o trascinando le frecce nella vista (clic sul piano per sceglierlo). I pezzi si girano da soli sul lato migliore e finiscono sui piatti, con i fori per i perni.</p>
+    <h4>Texture</h4><p>Apri un STL o 3MF, scegli un motivo e regola dimensione e profondità. Fondo e sopra si possono lasciare lisci; con il pennello dipingi le zone da proteggere (o quelle dove mettere la texture). L'anteprima è più leggera del file che scarichi.</p>
+    <h4>In tutti</h4><p>Trascina un file nella finestra per aprirlo. ⌘Z annulla, i tasti 1–6 cambiano vista, F centra. Tutto gira nel browser, anche senza internet.</p>`, [['ok', 'Chiudi', true]]) });
+
+  // gli strumenti si costruiscono adesso (i loro file sono caricati prima di questo) e aggiungono i loro comandi
+  for (const [k, make] of Object.entries(window.SPLAB_TOOLS || {})) TOOLS[k] = make(V);
+  const toolMenu = (k) => ({ label: TOOLS[k] ? TOOLS[k].menu.label : '', visible: () => tool === k, items: TOOLS[k] ? TOOLS[k].menu.items : [] });
+  SPWB.menubar($('#menubar'), [
+    { label: 'File', items: ['open', 'save', '-', 'export3mf', 'exportStl', 'cutExportPlain'] },
+    { label: 'Modifica', items: ['undo', 'redo', '-', 'reset', 'cutDelete'] },
+    { label: 'Vista', items: ['viewFront', 'viewBack', 'viewLeft', 'viewRight', 'viewTop', 'viewIso', 'fit', '-', 'section', 'dims', 'info', '-', 'themeAuto', 'themeLight', 'themeDark'] },
+    { label: 'Strumenti', items: ['toolGen', 'toolCut', 'toolTex', '-', 'home'] },
+    toolMenu('cut'), toolMenu('tex'),
+    { label: 'Aiuto', items: ['guide', 'keys'] },
+  ]);
+  if (inArtifact) { $('#exp3mf').title = 'Scarica uno zip con dentro il file .3mf'; $('#expstl').title = 'Scarica uno zip con dentro il file .stl'; }
+  // sezione: asse e posizione
+  $('#secWrap').hidden = !sectionOn;
+  $('#secAxis').value = secAxis; $('#secPos').value = secFrac;
+  $('#secAxis').addEventListener('change', (e) => { secAxis = e.target.value; state.secAxis = secAxis; save(); if (tool === 'gen') { if (current) showResult(current); } else V.sectionChanged(); });
+  $('#secPos').addEventListener('input', (e) => { secFrac = +e.target.value; state.secPos = secFrac; save(); setClip(null); });
+
+  // ================= TRASCINARE UN FILE OVUNQUE =================
+  let dragN = 0;
+  const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  const showMask = (on) => { $('#dropmask').hidden = !on || inHome; };
+  document.addEventListener('dragenter', (e) => { if (hasFiles(e)) { dragN++; showMask(true); } });
+  document.addEventListener('dragleave', (e) => { if (hasFiles(e) && --dragN <= 0) { dragN = 0; showMask(false); } });
+  document.addEventListener('dragover', (e) => { if (hasFiles(e) && !e.target.closest('.svg-card')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => {
+    dragN = 0; showMask(false);
+    if (e.defaultPrevented || e.target.closest('.svg-card')) return;
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (!f) return;
+    e.preventDefault(); openAny(f);
+  });
+  async function openAny(f) {
+    if (/\.json$/i.test(f.name)) { const rd = new FileReader(); rd.onload = () => loadText(rd.result, f.name); rd.readAsText(f); return; }
+    if (/\.(stl|3mf)$/i.test(f.name)) {
+      const t = tool !== 'gen' ? tool : await SPWB.ask('Cosa vuoi fare con questo modello?', `<p><b>${esc(f.name)}</b></p><p>Tagliarlo in pezzi che si stampano senza supporti, o dargli una texture in rilievo?</p>`, [['', 'Annulla'], ['tex', 'Texture'], ['cut', 'Taglia', true]]);
+      if (!t) return;
+      if (t !== tool) goTool(t);
+      TOOLS[t].open(f); return;
+    }
+    if (/\.svg$/i.test(f.name)) { setStatus('Un disegno SVG va trascinato nel suo riquadro, tra i parametri del generatore', 'err'); return; }
+    setStatus('Formato non riconosciuto: apro file .json, .stl e .3mf', 'err');
+  }
+  $('#meshInput').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f && T()) T().open(f); });
+
   renderHome();
   renderParams();
   route();
@@ -2134,7 +2361,7 @@ ${build}</build>
   const wasmBytes = Uint8Array.from(atob(window.__MANIFOLD_WASM__), c => c.charCodeAt(0));
   window.ManifoldModule({ wasmBinary: wasmBytes }).then((wasm) => {
     wasm.setup(); G = window.createGeom(wasm); window.__G = G;
-    if (inHome) renderThumbs(); else regen();
+    if (inHome) { renderThumbs(); setStatus('Pronto', 'ok'); } else if (tool === 'gen') regen(); else setStatus('Pronto', 'ok');
   }).catch((e) => { console.error(e); setStatus('Il motore 3D non si è avviato in questo browser', 'err'); });
-  window.__app = { build3MF, buildSTL, get current() { return current; }, state, MODES, values };
+  window.__app = { tools: TOOLS, run: SPWB.run, build3MF, buildSTL, get current() { return current; }, state, MODES, values };
 })();

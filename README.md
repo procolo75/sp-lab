@@ -4,7 +4,13 @@
 
 **Generatore parametrico per la stampa 3D.**
 
-SP Lab è un generatore parametrico di oggetti da stampare in 3D che funziona interamente nel browser. Scegli cosa vuoi, regoli le misure, guardi l'anteprima 3D e scarichi il file **3MF** (o STL) pronto per lo slicer. Non serve installare niente e non serve internet: è un'unica pagina HTML.
+SP Lab è un laboratorio per la stampa 3D che funziona interamente nel browser, con tre strumenti:
+
+- **Genera**: scegli cosa vuoi, regoli le misure, guardi l'anteprima 3D e scarichi il file **3MF** (o STL) pronto per lo slicer.
+- **Taglia**: apri un tuo STL o 3MF che verrebbe male con i supporti e lo dividi in pezzi che si stampano senza, con i fori per i perni, già girati e messi sui piatti.
+- **Texture**: apri un STL o 3MF e gli dai una superficie in rilievo (maglia, pietra, legno, nido d'ape, la tua immagine…), con fondo e sopra lisci e un pennello per scegliere dove.
+
+Non serve installare niente e non serve internet: è un'unica pagina HTML, con menu, scorciatoie e Annulla come un'app da computer.
 
 ![Pagina iniziale di SP Lab](docs/img/home.png)
 
@@ -340,7 +346,48 @@ Per usare un tablet **senza custodia** come schermo di Home Assistant. Scegli il
 
 ---
 
-## Come si usa
+## Taglia senza supporti
+
+Per i modelli scaricati che, così come sono, vorrebbero tanti supporti (animali, statuine, personaggi).
+
+1. Strumento **Taglia** (barra a sinistra o ⌥2), poi apri un `.stl` o `.3mf` con **File › Apri** (⌘O), col riquadro in alto o trascinandolo nella finestra. In rosso le zone che vorrebbero i supporti, in giallo gli sbalzi piccoli che la stampante regge.
+2. Scegli la stampante (o le misure del piatto), lo **sbalzo massimo** (di solito 45°) e fin dove arrivano i **ponti**.
+3. **Proponi i tagli** (P) cerca dove dividere il modello perché ogni pezzo, girato sul lato migliore, si stampi senza supporti: prova i piani lungo gli assi e lungo le zone a sbalzo, e preferisce pochi pezzi con sezioni larghe. **+ Taglio a mano** (N) ne aggiunge uno.
+4. Ogni taglio si regola dalla sua scheda (posizione, rotazione, inclinazione, X/Y/Z, "un pezzo solo") oppure direttamente nella vista: **clic sul piano** per sceglierlo, poi trascina la freccia (**Sposta**, W) o gli anelli (**Ruota**, E). **Canc** lo elimina, ⌘Z annulla.
+5. **Perni**: due o tre fori per taglio dove la sezione è larga abbastanza (diametro, lunghezza e gioco a scelta, anche per spezzoni di filamento da 1,75). I perni si possono stampare sul piatto insieme ai pezzi.
+6. La vista **Piatti** mostra i pezzi già girati e disposti; clic su un pezzo per ritrovarlo nella tabella.
+7. **Scarica 3MF** (⌘E) crea un unico 3MF con tutti i piatti, che si apre così in Anycubic Slicer Next, Bambu Studio e OrcaSlicer. Per gli altri slicer: **File › Esporta 3MF, uno per piatto** o **STL per piatto** (in uno zip).
+
+I modelli sopra il milione di triangoli si alleggeriscono all'apertura (lo scarto è di centesimi di millimetro).
+
+## Texture
+
+1. Strumento **Texture** (⌥3), poi apri un `.stl` o `.3mf`.
+2. Scegli il motivo: maglia, maglia doppia, fuzzy, pietra, nido d'ape, rigato, diamanti, puntini, intreccio, suolo lunare, fibra di carbonio, legno, oppure **una tua immagine** (PNG, JPG, WebP: i chiari in rilievo, gli scuri in basso).
+3. Regola **dimensione** del motivo, **profondità**, rotazione e **verso**: fuori (il pezzo cresce un po'), a metà, o dentro (le misure esterne restano quelle, utile per incastri e coperchi).
+4. **Mappatura**: automatica da tre lati (va bene quasi sempre), cilindrica per vasi e tubi (nessuna cucitura), sferica, o proiettata da un lato. Pietra, fuzzy, suolo lunare e legno si adattano da soli alla forma.
+5. **Zone lisce**: il fondo resta liscio (con una fascia sopra il piatto, per un primo strato pulito), e se vuoi anche le facce rivolte in su. Col **pennello** (B) dipingi le zone da lasciare lisce, oppure scegli "Mette la texture" per metterla solo dove dipingi; Alt cancella, [ e ] cambiano il raggio.
+6. **Scarica 3MF** o **STL**: il file si ricalcola con tutto il dettaglio (500 mila, 1 o 2 milioni di triangoli). Il rilievo è geometria vera, nello slicer non serve altro.
+
+## Menu e scorciatoie
+
+In alto ci sono i menu **File**, **Modifica**, **Vista**, **Strumenti**, quello dello strumento aperto e **Aiuto** (con l'elenco delle scorciatoie, tasto ?). Su Windows e Linux Ctrl al posto di ⌘.
+
+| | |
+|---|---|
+| ⌘O / ⌘S | apri / salva le impostazioni (Genera) o apri un modello (Taglia, Texture) |
+| ⌘E / ⇧⌘E | scarica 3MF / STL |
+| ⌘Z / ⇧⌘Z | annulla / ripeti (in ogni strumento) |
+| 1 2 3 4 5 6 | vista di fronte, da dietro, da sinistra, da destra, dall'alto, in prospettiva |
+| F | centra la vista |
+| S / M / I | sezione / misure / informazioni |
+| ⌥1 ⌥2 ⌥3 | Genera, Taglia, Texture |
+| P, N, Canc, W, E | Taglia: proponi, nuovo taglio, elimina, sposta, ruota |
+| B, [ ], Alt | Texture: pennello, raggio, cancella |
+
+La **Sezione** si fa lungo X, Y o Z e si sposta col cursore accanto al pulsante. Dal menu **Vista** si sceglie anche il tema chiaro, scuro o come il sistema. Un file si apre anche trascinandolo nella finestra: un `.json` va a Genera, un modello chiede se tagliarlo o dargli la texture.
+
+## Come si usa Genera
 
 1. Scarica `index.html` e aprilo con un browser (Chrome, Safari, Firefox, Edge). Funziona anche offline.
 2. Nella pagina iniziale scegli cosa generare. Con Gridfinity, in alto passi da contenitore a cassettiera a base. **← Tutti** riporta alla pagina iniziale.
@@ -352,7 +399,7 @@ Per usare un tablet **senza custodia** come schermo di Home Assistant. Scegli il
 **Comandi dell'anteprima**
 - Trascina per ruotare, rotella per lo zoom, tasto destro per spostare.
 - **Misure** mostra larghezza, profondità e altezza dei pezzi, con le quote in mm (si accende e si spegne).
-- **Sezione** taglia il modello a metà per vedere com'è fatto dentro.
+- **Sezione** taglia il modello per vedere com'è fatto dentro, lungo X, Y o Z e alla posizione che scegli.
 - **Centra vista** riporta la camera sul modello.
 
 I valori che imposti restano salvati nel browser. **Ripristina valori** torna a quelli iniziali.
@@ -361,7 +408,7 @@ I valori che imposti restano salvati nel browser. **Ripristina valori** torna a 
 
 **Frecce di posizione:** sotto ogni croce di frecce scegli il passo, 0,5 · 1 · 5 · 10 mm a clic (vale per tutte le croci; con Maiusc 0,2 mm).
 
-**Link diretti:** ogni generatore ha il suo indirizzo, da usare per linkarlo o salvarlo nei preferiti: `#natale` (pallina), `#natale-palla` (palla piatta), `#natale-piatto`, `#natale-albero`, `#natale-stella`, `#natale-bastoncino`, `#natale-casetta`, `#natale-lanternakit`, `#natale-alberokit`, `#natale-lanterna`, `#natale-formina`, `#gridfinity`, `#gridfinity-cab` (cassettiera), `#gridfinity-base`, `#rack`, `#vasi`, `#supporti` (reggimensola), `#supporti-gancio`, `#racchette` (antivibrazione tennis), `#racchette-padel`, `#powerbank`, `#viteria` (vite), `#viteria-bullone`, `#viteria-perno`, `#cover`.
+**Link diretti:** `#taglia` e `#texture` aprono i due strumenti; ogni generatore ha il suo indirizzo, da usare per linkarlo o salvarlo nei preferiti: `#natale` (pallina), `#natale-palla` (palla piatta), `#natale-piatto`, `#natale-albero`, `#natale-stella`, `#natale-bastoncino`, `#natale-casetta`, `#natale-lanternakit`, `#natale-alberokit`, `#natale-lanterna`, `#natale-formina`, `#gridfinity`, `#gridfinity-cab` (cassettiera), `#gridfinity-base`, `#rack`, `#vasi`, `#supporti` (reggimensola), `#supporti-gancio`, `#racchette` (antivibrazione tennis), `#racchette-padel`, `#powerbank`, `#viteria` (vite), `#viteria-bullone`, `#viteria-perno`, `#cover`.
 
 ### Il file 3MF
 - Ogni pezzo è un oggetto separato e con il suo nome (per esempio "Cassetto 3" o "Cestello pescante 1").
@@ -408,10 +455,23 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 ```
 ├── index.html      pagina finale (generata, non modificarla a mano)
 ├── build.py        unisce sorgenti e librerie in index.html
-├── package.json    librerie: three.js e manifold-3d
+├── package.json    librerie: three.js, manifold-3d e fflate (zip dei 3MF)
 ├── src/
 │   ├── page.html   interfaccia e stili
-│   ├── app.js      parametri, anteprima 3D, esportazione 3MF/STL
+│   ├── app.js      parametri, anteprima 3D, esportazione 3MF/STL, menu e cambio di strumento
+│   ├── workbench.js comandi, barra dei menu, scorciatoie, annulla/ripeti, finestrelle
+│   ├── tool-taglia.js strumento Taglia: pannello, vista, selezione e gizmo dei tagli
+│   ├── tool-texture.js strumento Texture: motivi, zone lisce, pennello, anteprima
+│   ├── engine/     motore di Taglia e Texture, gira in un Web Worker (o nella pagina se il worker non parte)
+│   │   ├── io.js        lettura STL e 3MF
+│   │   ├── overhang.js  zone a sbalzo e orientamento migliore
+│   │   ├── split.js     ricerca e applicazione dei tagli
+│   │   ├── pins.js      fori per i perni
+│   │   ├── layout.js, pipeline.js  pezzi girati e messi sui piatti
+│   │   ├── export3mf.js 3MF con i piatti (formato Bambu/Anycubic), 3MF semplice, STL
+│   │   ├── patterns.js  motivi delle texture (anche per le miniature)
+│   │   ├── texture.js   rimaglia, mappature, zone lisce, spostamento della superficie
+│   │   └── worker.js    messaggi tra pagina e motore
 │   ├── geom.js     geometria dei generatori (filetti compresi)
 │   ├── natale.js   generatori di Natale: forme, scritte, colori
 │   ├── supporti.js reggimensole e ganci
@@ -436,6 +496,7 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── make-logos.mjs  rigenera src/logos.js dagli STL dei loghi
 │   ├── make-gusci.mjs  rigenera src/gusci.js dagli STL delle cover già fatte
 │   └── make-emoji.mjs  rigenera src/emoji.js dai Fluent Emoji
+├── test/           npm test (taglio su forme di prova), node test/texture.mjs, node test/cli.mjs modello.stl
 └── docs/img/       immagini per questo README
 ```
 
