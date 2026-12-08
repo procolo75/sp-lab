@@ -1,5 +1,6 @@
 // Import di STL (binario e ASCII) e 3MF (anche quelli di Bambu Studio / Anycubic Slicer Next / Orca,
-// con gli oggetti in file separati). Risultato: un solo manifold con tutto il modello.
+// con gli oggetti in file separati). Risultato: un solo manifold con tutto il modello e, se il 3MF è a colori
+// (parti con filamenti diversi), anche un solido per ogni colore.
 (function (root) {
   const SS = root.SS;
 
@@ -44,7 +45,7 @@
       off += 46 + nl + xl + cl;
       const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
       const raw = u8.subarray(start, start + csize);
-      if (!/\.model$/i.test(name)) continue;          // servono solo i modelli
+      if (!/\.model$|(model|project)_settings\.config$/i.test(name)) continue;   // servono i modelli e i colori delle parti
       files.set(name.replace(/^\/+/, ''), method === 0 ? raw : await inflateRaw(raw));
     }
     return files;
@@ -87,32 +88,81 @@
     return { objects, items, unit };
   }
 
+  // colori delle parti (formato di Bambu Studio, Anycubic Slicer Next e OrcaSlicer):
+  // in Metadata/model_settings.config ogni oggetto ha il suo filamento ("extruder") e ogni parte può cambiarlo;
+  // le parti hanno un tipo: normale, negativa (toglie materiale) o modificatore/blocco supporti (non è materiale)
+  function readColorConfig(files) {
+    const dec = new TextDecoder(), cfg = new Map(), colors = [];
+    const f = [...files.keys()].find(k => /model_settings\.config$/i.test(k));
+    if (f) {
+      const txt = dec.decode(files.get(f)), reO = /<object\b([^>]*)>([\s\S]*?)<\/object>/g; let m;
+      while ((m = reO.exec(txt))) {
+        const body = m[2], head = body.split(/<part\b/)[0];
+        const ext = +((head.match(/key="extruder"\s+value="(\d+)"/) || [])[1] || 0);
+        const parts = new Map(), reP = /<part\b([^>]*)>([\s\S]*?)<\/part>/g; let p;
+        while ((p = reP.exec(body))) {
+          const pa = attrs(p[1]);
+          parts.set(pa.id, { ext: +((p[2].match(/key="extruder"\s+value="(\d+)"/) || [])[1] || 0), subtype: pa.subtype || 'normal_part', name: (p[2].match(/key="name"\s+value="([^"]*)"/) || [])[1] || '' });
+        }
+        cfg.set(attrs(m[1]).id, { ext, parts });
+      }
+    }
+    const ps = [...files.keys()].find(k => /project_settings\.config$/i.test(k));
+    if (ps) {
+      try { const j = JSON.parse(dec.decode(files.get(ps))); if (Array.isArray(j.filament_colour)) colors.push(...j.filament_colour.map(c => String(c).slice(0, 7))); } catch (e) {}
+    }
+    return { cfg, colors };
+  }
+
   function parse3MF(files) {
     const dec = new TextDecoder();
     const parsed = new Map();
-    const get = (path) => { if (!parsed.has(path)) { const f = files.get(path); parsed.set(path, f ? parseModelFile(dec.decode(f)) : null); } return parsed.get(path); };
+    let painted = false;
+    const get = (path) => {
+      if (!parsed.has(path)) {
+        const f = files.get(path); let txt = f ? dec.decode(f) : null;
+        if (txt && /paint_color="|slic3rpe:mmu_segmentation="/.test(txt)) painted = true;
+        parsed.set(path, txt ? parseModelFile(txt) : null);
+      }
+      return parsed.get(path);
+    };
     const rootPath = [...files.keys()].find(k => /^3D\/3dmodel\.model$/i.test(k)) || [...files.keys()].find(k => /\.model$/i.test(k));
     if (!rootPath) throw new Error('Nel 3MF non c\'è nessun modello');
-    const rootM = get(rootPath), out = [], names = [];
-    const emit = (path, id, T, depth) => {
+    const { cfg, colors } = readColorConfig(files);
+    const rootM = get(rootPath), out = [], names = [], parts = [];
+    // part: la parte (componente di primo livello dell'oggetto) a cui vanno i triangoli
+    const emit = (path, id, T, depth, part) => {
       const f = get(path); const o = f && f.objects.get(id);
       if (!o || depth > 8 || o.type === 'support' || o.type === 'solidsupport' || o.type === 'other') return;
       if (o.mesh) {
-        const { v, t } = o.mesh;
+        const { v, t } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
         for (let i = 0; i < t.length; i += 3) for (let k = 0; k < 3; k++) {
           const j = t[i + k] * 3, x = v[j], y = v[j + 1], z = v[j + 2];
-          out.push(x * T[0] + y * T[3] + z * T[6] + T[9], x * T[1] + y * T[4] + z * T[7] + T[10], x * T[2] + y * T[5] + z * T[8] + T[11]);
+          const X = x * T[0] + y * T[3] + z * T[6] + T[9], Y = x * T[1] + y * T[4] + z * T[7] + T[10], Z = x * T[2] + y * T[5] + z * T[8] + T[11];
+          part.soup.push(X, Y, Z); if (dst) dst.push(X, Y, Z);
         }
       }
-      for (const c of o.components) emit(c.path || path, c.objectid, compose(c.T, T), depth + 1);
+      for (const c of o.components) {
+        let p = part;
+        if (depth === 0) {   // ogni componente dell'oggetto è una parte, col suo colore
+          const oc = cfg.get(id), pc = oc && oc.parts.get(c.objectid);
+          p = { ext: (pc && pc.ext) || part.ext, subtype: pc ? pc.subtype : 'normal_part', name: (pc && pc.name) || part.name, soup: [] };
+          parts.push(p);
+        }
+        emit(c.path || path, c.objectid, compose(c.T, T), depth + 1, p);
+      }
     };
     for (const it of rootM.items) {
       const o = rootM.objects.get(it.objectid); if (o && o.name) names.push(o.name);
-      emit(rootPath, it.objectid, it.T, 0);
+      const oc = cfg.get(it.objectid), part = { ext: (oc && oc.ext) || 1, subtype: 'normal_part', name: (o && o.name) || '', soup: [] };
+      parts.push(part);
+      emit(rootPath, it.objectid, it.T, 0, part);
     }
     const s = rootM.unit, soup = Float32Array.from(out);
     if (s !== 1) for (let i = 0; i < soup.length; i++) soup[i] *= s;
-    return { soup, names };
+    const keep = parts.filter(p => p.soup.length && p.subtype !== 'modifier_part' && p.subtype !== 'support_blocker' && p.subtype !== 'support_enforcer')
+      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; return { ext: p.ext || 1, negative: p.subtype === 'negative_part', name: p.name, soup: f }; });
+    return { soup, names, parts: keep, colors, painted };
   }
 
   // ---- saldatura dei vertici: triangoli sciolti -> mesh indicizzata ----
@@ -154,12 +204,46 @@
     throw new Error('Il modello non è un solido chiuso (mesh non manifold: buchi o facce che si incrociano). Riparalo prima, per esempio con "Ripara" nello slicer, poi riprova.' + (lastErr ? ' [' + (lastErr.message || lastErr) + ']' : ''));
   }
 
+  // dalle parti colorate ai solidi per colore: dove due parti si sovrappongono vince la più piccola (occhi, bottoni, scritte)
+  function colorSolids(parts) {
+    const { Manifold } = SS.W;
+    const neg = parts.filter(p => p.negative), pos = parts.filter(p => !p.negative);
+    const made = pos.map(p => {
+      try { return { ext: p.ext, m: manifoldFromSoup(p.soup).m }; }
+      catch (e) { throw new Error(`La parte "${p.name || 'senza nome'}" non è un solido chiuso: riparala nello slicer e riprova.`); }
+    });
+    const negM = neg.length ? Manifold.union(neg.map(p => manifoldFromSoup(p.soup).m)) : null;
+    made.sort((a, b) => a.m.volume() - b.m.volume());
+    let taken = null; const byExt = new Map();
+    for (const p of made) {
+      let m = p.m;
+      if (taken) { const r = m.subtract(taken); const t = Manifold.union([taken, m]); SS.free(taken); taken = t; m = r; SS.free(p.m); }
+      else taken = Manifold.union([m]);
+      if (negM) { const r = m.subtract(negM); SS.free(m); m = r; }
+      if (m.isEmpty() || m.volume() < 0.5) { SS.free(m); continue; }
+      (byExt.get(p.ext) || byExt.set(p.ext, []).get(p.ext)).push(m);
+    }
+    SS.free(taken, negM);
+    return [...byExt].sort((a, b) => a[0] - b[0]).map(([ext, ms]) => { const m = Manifold.union(ms); SS.free(...ms); return { ext, m }; });
+  }
+
   async function loadModel(name, u8, opts = {}) {
-    let soup, names = [];
-    if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) ({ soup, names } = parse3MF(await unzip(u8)));
+    let soup, names = [], colorParts = null, painted = false, colors = [];
+    if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) {
+      const r = parse3MF(await unzip(u8));
+      ({ soup, names, painted, colors } = r);
+      const exts = new Set(r.parts.filter(p => !p.negative).map(p => p.ext));
+      if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
+      else if (r.parts.some(p => p.negative)) colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 })));   // parti negative: vanno tolte anche con un colore
+    }
     else soup = parseSTL(u8);
     const triangles = soup.length / 9;
-    let { m } = manifoldFromSoup(soup);
+    let m;
+    if (colorParts) {
+      m = SS.W.Manifold.union(colorParts.map(c => c.m));
+      if (colorParts.length < 2) { SS.free(...colorParts.map(c => c.m)); colorParts = null; }
+      else colorParts.forEach(c => { c.hex = colors[c.ext - 1] || null; });
+    } else ({ m } = manifoldFromSoup(soup));
     soup = null;
     // modelli enormi (texture a maglia, scansioni): si alleggeriscono con uno scarto che in stampa non si vede,
     // se no il motore finisce la memoria durante tagli e ricerca
@@ -167,9 +251,10 @@
     for (const tol of [0.01, 0.02, 0.03, 0.05]) {
       if (m.numTri() <= (opts.maxTri ?? 1000000)) break;
       const s = m.simplify(tol); SS.free(m); m = s; simplified = tol;
+      if (colorParts) colorParts.forEach(c => { const t = c.m.simplify(tol); SS.free(c.m); c.m = t; });
     }
-    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified };
+    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, painted: painted && !colorParts, colors };
   }
 
-  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, loadModel });
+  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, loadModel });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

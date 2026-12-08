@@ -85,7 +85,7 @@
       buildItems.push(`  <item objectid="${objId}" p:UUID="${uuid(i + 1, 4)}" transform="1 0 0 0 1 0 0 0 1 ${n4(tx)} ${n4(ty)} ${n4(tz)}" printable="1"/>`);
       cfgObjs.push(`  <object id="${objId}">
     <metadata key="name" value="${esc(it.name)}"/>
-    <metadata key="extruder" value="1"/>
+    <metadata key="extruder" value="${it.ext || 1}"/>
     <part id="${meshId}" subtype="normal_part">
       <metadata key="name" value="${esc(it.name)}"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>

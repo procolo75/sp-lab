@@ -35,10 +35,16 @@
     return best ? [best] : [];
   }
 
+  // pezzi di partenza: i corpi del modello o, se è a colori, i corpi di ogni colore (ext = filamento)
+  function rootPieces(base, parts) {
+    if (!parts) return base.decompose().map(m => ({ m, ext: 0 }));
+    return parts.flatMap(p => p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; }).map(m => ({ m, ext: p.ext })));
+  }
+
   // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
   function applyCuts(base, cuts, opts = {}) {
     const minVol = opts.minVol ?? 1;
-    let pieces = base.decompose().map(m => ({ m }));
+    let pieces = rootPieces(base, opts.parts);
     const joints = [];
     cuts.forEach((cut0, ci) => {
       const cut = { ...cut0, n: norm(cut0.n) };
@@ -60,7 +66,7 @@
         const keep = comps.filter(c => { const ok = c.volume() > minVol; if (!ok) free(c); return ok; });
         if (keep.length < 2) { free(...keep); continue; }
         free(P.m);
-        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c })));
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c, ext: P.ext })));
         joint.pieces++;
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
@@ -134,7 +140,7 @@
     // e lo si usa solo se vede gli stessi sbalzi dell'originale (semplificando, una superficie può spezzarsi in strisce che sembrano stampabili)
     const badOf = (m) => { let b = 0; for (const c of m.decompose()) { if (c.volume() > 1) b += SS.bestOrientation(c, SS.prep(SS.toMesh(c)), opts).bad; free(c); } return b; };
     let proxy = base;
-    if (base.numTri() > 150000 && base.simplify) {
+    if (!opts.parts && base.numTri() > 150000 && base.simplify) {
       const ref = badOf(base);
       for (const tol of [0.04, 0.02, 0.06, 0.01]) {
         const s = base.simplify(tol), b = badOf(s);
@@ -144,8 +150,10 @@
     }
     const total = proxy.volume(), minVol = Math.max(opts.minPieceVol ?? 300, total * 0.003);
     const created = new Set();
-    const rootPieces = proxy.decompose().filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
-    const root = { pieces: rootPieces, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
+    // a colori: si alleggeriscono i pezzi pesanti uno per uno (come il modello intero qui sopra)
+    const lighter = (m) => { if (m.numTri() <= 100000 || !m.simplify) return m; const t = m.simplify(0.02); free(m); return t; };
+    const roots = (opts.parts ? rootPieces(base, opts.parts).map(p => lighter(p.m)) : proxy.decompose()).filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
+    const root = { pieces: roots, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
     let best = root, beam = [root], evals = 0, stoppedForTime = false;
     const totalWork = maxCuts;
 
@@ -196,5 +204,5 @@
     return result;
   }
 
-  Object.assign(SS, { extent, meshExtent, targets, applyCuts, evalPiece, candidatePlanes, search });
+  Object.assign(SS, { extent, meshExtent, targets, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

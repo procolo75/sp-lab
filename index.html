@@ -275,7 +275,7 @@ table.pieces td { padding: 4px 4px; border-bottom: 1px solid var(--line); white-
 table.pieces tr { cursor: pointer; }
 table.pieces tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 table.pieces td.bad { color: var(--err); }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
 .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; padding: 4px 0 8px; }
 .swatch { border: 1px solid var(--line); border-radius: 8px; background: var(--field); padding: 3px 3px 4px; cursor: pointer; display: grid; gap: 3px; font: 500 11px/1.15 var(--f-ui); color: var(--ink); text-align: center; }
 .swatch canvas { width: 100%; aspect-ratio: 1; border-radius: 5px; display: block; background: var(--bg); }
@@ -455,7 +455,8 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // Import di STL (binario e ASCII) e 3MF (anche quelli di Bambu Studio / Anycubic Slicer Next / Orca,
-// con gli oggetti in file separati). Risultato: un solo manifold con tutto il modello.
+// con gli oggetti in file separati). Risultato: un solo manifold con tutto il modello e, se il 3MF è a colori
+// (parti con filamenti diversi), anche un solido per ogni colore.
 (function (root) {
   const SS = root.SS;
 
@@ -500,7 +501,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
       off += 46 + nl + xl + cl;
       const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
       const raw = u8.subarray(start, start + csize);
-      if (!/\.model$/i.test(name)) continue;          // servono solo i modelli
+      if (!/\.model$|(model|project)_settings\.config$/i.test(name)) continue;   // servono i modelli e i colori delle parti
       files.set(name.replace(/^\/+/, ''), method === 0 ? raw : await inflateRaw(raw));
     }
     return files;
@@ -543,32 +544,81 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     return { objects, items, unit };
   }
 
+  // colori delle parti (formato di Bambu Studio, Anycubic Slicer Next e OrcaSlicer):
+  // in Metadata/model_settings.config ogni oggetto ha il suo filamento ("extruder") e ogni parte può cambiarlo;
+  // le parti hanno un tipo: normale, negativa (toglie materiale) o modificatore/blocco supporti (non è materiale)
+  function readColorConfig(files) {
+    const dec = new TextDecoder(), cfg = new Map(), colors = [];
+    const f = [...files.keys()].find(k => /model_settings\.config$/i.test(k));
+    if (f) {
+      const txt = dec.decode(files.get(f)), reO = /<object\b([^>]*)>([\s\S]*?)<\/object>/g; let m;
+      while ((m = reO.exec(txt))) {
+        const body = m[2], head = body.split(/<part\b/)[0];
+        const ext = +((head.match(/key="extruder"\s+value="(\d+)"/) || [])[1] || 0);
+        const parts = new Map(), reP = /<part\b([^>]*)>([\s\S]*?)<\/part>/g; let p;
+        while ((p = reP.exec(body))) {
+          const pa = attrs(p[1]);
+          parts.set(pa.id, { ext: +((p[2].match(/key="extruder"\s+value="(\d+)"/) || [])[1] || 0), subtype: pa.subtype || 'normal_part', name: (p[2].match(/key="name"\s+value="([^"]*)"/) || [])[1] || '' });
+        }
+        cfg.set(attrs(m[1]).id, { ext, parts });
+      }
+    }
+    const ps = [...files.keys()].find(k => /project_settings\.config$/i.test(k));
+    if (ps) {
+      try { const j = JSON.parse(dec.decode(files.get(ps))); if (Array.isArray(j.filament_colour)) colors.push(...j.filament_colour.map(c => String(c).slice(0, 7))); } catch (e) {}
+    }
+    return { cfg, colors };
+  }
+
   function parse3MF(files) {
     const dec = new TextDecoder();
     const parsed = new Map();
-    const get = (path) => { if (!parsed.has(path)) { const f = files.get(path); parsed.set(path, f ? parseModelFile(dec.decode(f)) : null); } return parsed.get(path); };
+    let painted = false;
+    const get = (path) => {
+      if (!parsed.has(path)) {
+        const f = files.get(path); let txt = f ? dec.decode(f) : null;
+        if (txt && /paint_color="|slic3rpe:mmu_segmentation="/.test(txt)) painted = true;
+        parsed.set(path, txt ? parseModelFile(txt) : null);
+      }
+      return parsed.get(path);
+    };
     const rootPath = [...files.keys()].find(k => /^3D\/3dmodel\.model$/i.test(k)) || [...files.keys()].find(k => /\.model$/i.test(k));
     if (!rootPath) throw new Error('Nel 3MF non c\'è nessun modello');
-    const rootM = get(rootPath), out = [], names = [];
-    const emit = (path, id, T, depth) => {
+    const { cfg, colors } = readColorConfig(files);
+    const rootM = get(rootPath), out = [], names = [], parts = [];
+    // part: la parte (componente di primo livello dell'oggetto) a cui vanno i triangoli
+    const emit = (path, id, T, depth, part) => {
       const f = get(path); const o = f && f.objects.get(id);
       if (!o || depth > 8 || o.type === 'support' || o.type === 'solidsupport' || o.type === 'other') return;
       if (o.mesh) {
-        const { v, t } = o.mesh;
+        const { v, t } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
         for (let i = 0; i < t.length; i += 3) for (let k = 0; k < 3; k++) {
           const j = t[i + k] * 3, x = v[j], y = v[j + 1], z = v[j + 2];
-          out.push(x * T[0] + y * T[3] + z * T[6] + T[9], x * T[1] + y * T[4] + z * T[7] + T[10], x * T[2] + y * T[5] + z * T[8] + T[11]);
+          const X = x * T[0] + y * T[3] + z * T[6] + T[9], Y = x * T[1] + y * T[4] + z * T[7] + T[10], Z = x * T[2] + y * T[5] + z * T[8] + T[11];
+          part.soup.push(X, Y, Z); if (dst) dst.push(X, Y, Z);
         }
       }
-      for (const c of o.components) emit(c.path || path, c.objectid, compose(c.T, T), depth + 1);
+      for (const c of o.components) {
+        let p = part;
+        if (depth === 0) {   // ogni componente dell'oggetto è una parte, col suo colore
+          const oc = cfg.get(id), pc = oc && oc.parts.get(c.objectid);
+          p = { ext: (pc && pc.ext) || part.ext, subtype: pc ? pc.subtype : 'normal_part', name: (pc && pc.name) || part.name, soup: [] };
+          parts.push(p);
+        }
+        emit(c.path || path, c.objectid, compose(c.T, T), depth + 1, p);
+      }
     };
     for (const it of rootM.items) {
       const o = rootM.objects.get(it.objectid); if (o && o.name) names.push(o.name);
-      emit(rootPath, it.objectid, it.T, 0);
+      const oc = cfg.get(it.objectid), part = { ext: (oc && oc.ext) || 1, subtype: 'normal_part', name: (o && o.name) || '', soup: [] };
+      parts.push(part);
+      emit(rootPath, it.objectid, it.T, 0, part);
     }
     const s = rootM.unit, soup = Float32Array.from(out);
     if (s !== 1) for (let i = 0; i < soup.length; i++) soup[i] *= s;
-    return { soup, names };
+    const keep = parts.filter(p => p.soup.length && p.subtype !== 'modifier_part' && p.subtype !== 'support_blocker' && p.subtype !== 'support_enforcer')
+      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; return { ext: p.ext || 1, negative: p.subtype === 'negative_part', name: p.name, soup: f }; });
+    return { soup, names, parts: keep, colors, painted };
   }
 
   // ---- saldatura dei vertici: triangoli sciolti -> mesh indicizzata ----
@@ -610,12 +660,46 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     throw new Error('Il modello non è un solido chiuso (mesh non manifold: buchi o facce che si incrociano). Riparalo prima, per esempio con "Ripara" nello slicer, poi riprova.' + (lastErr ? ' [' + (lastErr.message || lastErr) + ']' : ''));
   }
 
+  // dalle parti colorate ai solidi per colore: dove due parti si sovrappongono vince la più piccola (occhi, bottoni, scritte)
+  function colorSolids(parts) {
+    const { Manifold } = SS.W;
+    const neg = parts.filter(p => p.negative), pos = parts.filter(p => !p.negative);
+    const made = pos.map(p => {
+      try { return { ext: p.ext, m: manifoldFromSoup(p.soup).m }; }
+      catch (e) { throw new Error(`La parte "${p.name || 'senza nome'}" non è un solido chiuso: riparala nello slicer e riprova.`); }
+    });
+    const negM = neg.length ? Manifold.union(neg.map(p => manifoldFromSoup(p.soup).m)) : null;
+    made.sort((a, b) => a.m.volume() - b.m.volume());
+    let taken = null; const byExt = new Map();
+    for (const p of made) {
+      let m = p.m;
+      if (taken) { const r = m.subtract(taken); const t = Manifold.union([taken, m]); SS.free(taken); taken = t; m = r; SS.free(p.m); }
+      else taken = Manifold.union([m]);
+      if (negM) { const r = m.subtract(negM); SS.free(m); m = r; }
+      if (m.isEmpty() || m.volume() < 0.5) { SS.free(m); continue; }
+      (byExt.get(p.ext) || byExt.set(p.ext, []).get(p.ext)).push(m);
+    }
+    SS.free(taken, negM);
+    return [...byExt].sort((a, b) => a[0] - b[0]).map(([ext, ms]) => { const m = Manifold.union(ms); SS.free(...ms); return { ext, m }; });
+  }
+
   async function loadModel(name, u8, opts = {}) {
-    let soup, names = [];
-    if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) ({ soup, names } = parse3MF(await unzip(u8)));
+    let soup, names = [], colorParts = null, painted = false, colors = [];
+    if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) {
+      const r = parse3MF(await unzip(u8));
+      ({ soup, names, painted, colors } = r);
+      const exts = new Set(r.parts.filter(p => !p.negative).map(p => p.ext));
+      if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
+      else if (r.parts.some(p => p.negative)) colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 })));   // parti negative: vanno tolte anche con un colore
+    }
     else soup = parseSTL(u8);
     const triangles = soup.length / 9;
-    let { m } = manifoldFromSoup(soup);
+    let m;
+    if (colorParts) {
+      m = SS.W.Manifold.union(colorParts.map(c => c.m));
+      if (colorParts.length < 2) { SS.free(...colorParts.map(c => c.m)); colorParts = null; }
+      else colorParts.forEach(c => { c.hex = colors[c.ext - 1] || null; });
+    } else ({ m } = manifoldFromSoup(soup));
     soup = null;
     // modelli enormi (texture a maglia, scansioni): si alleggeriscono con uno scarto che in stampa non si vede,
     // se no il motore finisce la memoria durante tagli e ricerca
@@ -623,11 +707,12 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     for (const tol of [0.01, 0.02, 0.03, 0.05]) {
       if (m.numTri() <= (opts.maxTri ?? 1000000)) break;
       const s = m.simplify(tol); SS.free(m); m = s; simplified = tol;
+      if (colorParts) colorParts.forEach(c => { const t = c.m.simplify(tol); SS.free(c.m); c.m = t; });
     }
-    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified };
+    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, painted: painted && !colorParts, colors };
   }
 
-  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, loadModel });
+  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, loadModel });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // Analisi degli sbalzi e scelta dell'orientamento di stampa.
@@ -953,10 +1038,16 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     return best ? [best] : [];
   }
 
+  // pezzi di partenza: i corpi del modello o, se è a colori, i corpi di ogni colore (ext = filamento)
+  function rootPieces(base, parts) {
+    if (!parts) return base.decompose().map(m => ({ m, ext: 0 }));
+    return parts.flatMap(p => p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; }).map(m => ({ m, ext: p.ext })));
+  }
+
   // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
   function applyCuts(base, cuts, opts = {}) {
     const minVol = opts.minVol ?? 1;
-    let pieces = base.decompose().map(m => ({ m }));
+    let pieces = rootPieces(base, opts.parts);
     const joints = [];
     cuts.forEach((cut0, ci) => {
       const cut = { ...cut0, n: norm(cut0.n) };
@@ -978,7 +1069,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
         const keep = comps.filter(c => { const ok = c.volume() > minVol; if (!ok) free(c); return ok; });
         if (keep.length < 2) { free(...keep); continue; }
         free(P.m);
-        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c })));
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c, ext: P.ext })));
         joint.pieces++;
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
@@ -1052,7 +1143,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     // e lo si usa solo se vede gli stessi sbalzi dell'originale (semplificando, una superficie può spezzarsi in strisce che sembrano stampabili)
     const badOf = (m) => { let b = 0; for (const c of m.decompose()) { if (c.volume() > 1) b += SS.bestOrientation(c, SS.prep(SS.toMesh(c)), opts).bad; free(c); } return b; };
     let proxy = base;
-    if (base.numTri() > 150000 && base.simplify) {
+    if (!opts.parts && base.numTri() > 150000 && base.simplify) {
       const ref = badOf(base);
       for (const tol of [0.04, 0.02, 0.06, 0.01]) {
         const s = base.simplify(tol), b = badOf(s);
@@ -1062,8 +1153,10 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     }
     const total = proxy.volume(), minVol = Math.max(opts.minPieceVol ?? 300, total * 0.003);
     const created = new Set();
-    const rootPieces = proxy.decompose().filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
-    const root = { pieces: rootPieces, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
+    // a colori: si alleggeriscono i pezzi pesanti uno per uno (come il modello intero qui sopra)
+    const lighter = (m) => { if (m.numTri() <= 100000 || !m.simplify) return m; const t = m.simplify(0.02); free(m); return t; };
+    const roots = (opts.parts ? rootPieces(base, opts.parts).map(p => lighter(p.m)) : proxy.decompose()).filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
+    const root = { pieces: roots, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
     let best = root, beam = [root], evals = 0, stoppedForTime = false;
     const totalWork = maxCuts;
 
@@ -1114,7 +1207,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     return result;
   }
 
-  Object.assign(SS, { extent, meshExtent, targets, applyCuts, evalPiece, candidatePlanes, search });
+  Object.assign(SS, { extent, meshExtent, targets, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // Orienta i pezzi per la stampa e li distribuisce sui piatti (scaffali, primo piatto in cui ci sta).
@@ -1284,7 +1377,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
       buildItems.push(`  <item objectid="${objId}" p:UUID="${uuid(i + 1, 4)}" transform="1 0 0 0 1 0 0 0 1 ${n4(tx)} ${n4(ty)} ${n4(tz)}" printable="1"/>`);
       cfgObjs.push(`  <object id="${objId}">
     <metadata key="name" value="${esc(it.name)}"/>
-    <metadata key="extruder" value="1"/>
+    <metadata key="extruder" value="${it.ext || 1}"/>
     <part id="${meshId}" subtype="normal_part">
       <metadata key="name" value="${esc(it.name)}"/>
       <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>
@@ -1378,48 +1471,66 @@ ${build.join('\n')}
     const bed = { w: opts.bed.w, d: opts.bed.d, h: opts.bed.h, margin: 5, gap: 5 };
     const ov = { ...opts.overhang, bedH: bed.h };
     const { pieces, joints } = SS.applyCuts(base, cuts, opts);
-    pieces.sort((a, b) => b.m.volume() - a.m.volume());
+    const colored = !!opts.parts, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
+    pieces.sort((a, b) => (a.ext - b.ext) || (b.m.volume() - a.m.volume()));
     const out = pieces.map((p, i) => {
       const mesh = SS.toMesh(p.m), P = SS.prep(mesh);
       const best = SS.bestOrientation(p.m, P, ov);
       const pm = SS.orientForPrint(mesh, best.u, bed);
-      const r = { name: `Pezzo ${i + 1}`, mesh, flags: best.flags, bad: best.bad, tolerated: best.tolerated, contact: best.contact, u: best.u, vol: p.m.volume(), pm };
+      const r = { name: `Pezzo ${i + 1}` + (colored ? ` (colore ${p.ext})` : ''), ext: p.ext || 1, hex: hexOf.get(p.ext) || null, mesh, flags: best.flags, bad: best.bad, tolerated: best.tolerated, contact: best.contact, u: best.u, vol: p.m.volume(), pm };
       SS.free(p.m);
       return r;
     });
     const pins = joints.flatMap(j => j.pins);
-    const items = out.map((p, i) => ({ name: p.name, piece: i, w: p.pm.w, d: p.pm.d, pm: p.pm }));
+    const items = out.map((p, i) => ({ name: p.name, piece: i, ext: p.ext, w: p.pm.w, d: p.pm.d, pm: p.pm }));
     if (opts.pins && opts.pins.on && opts.pins.stampa && pins.length) {
       const byLen = new Map();
       for (const pin of pins) byLen.set(pin.length, (byLen.get(pin.length) || 0) + 1);
       for (const [len, count] of byLen) {
         const pm = SS.orientForPrint(SS.pinMesh(opts.pins, len), [0, 0, 1], bed);
-        for (let k = 0; k < count; k++) items.push({ name: `Perno esagonale ${SS.fmt(opts.pins.diam, 2)}×${SS.fmt(len)}`, pin: true, w: pm.w, d: pm.d, pm });
+        for (let k = 0; k < count; k++) items.push({ name: `Perno esagonale ${SS.fmt(opts.pins.diam, 2)}×${SS.fmt(len)}`, pin: true, ext: 0, w: pm.w, d: pm.d, pm });
       }
     }
-    const nPlates = SS.pack(items, bed);
+    // a colori: piatti separati per ogni colore (un solo filamento per piatto); i perni col colore che ha più pezzi
+    let nPlates = 0;
+    if (colored) {
+      const count = new Map(); for (const it of items) if (!it.pin) count.set(it.ext, (count.get(it.ext) || 0) + 1);
+      const pinExt = [...count].sort((a, b) => b[1] - a[1])[0][0];
+      for (const it of items) if (it.pin) it.ext = pinExt;
+      for (const ext of [...count.keys()].sort((a, b) => a - b)) {
+        const grp = items.filter(it => it.ext === ext), n = SS.pack(grp, bed);
+        for (const it of grp) it.plate += nPlates;
+        nPlates += n;
+      }
+    } else nPlates = SS.pack(items, bed);
     for (const it of items) it.mesh = SS.placeMesh(it.pm, it);
     const plateNames = Array.from({ length: nPlates }, (_, p) => {
-      const names = items.filter(it => it.plate === p && !it.pin).map(it => it.name);
+      const its = items.filter(it => it.plate === p), names = its.filter(it => !it.pin).map(it => it.name);
+      if (colored) return `Colore ${its[0].ext}` + (names.length ? ` – ${names.length} ${names.length === 1 ? 'pezzo' : 'pezzi'}` : ' – perni');
       return names.length ? names.join(', ') : 'Perni';
     });
     const warnings = [];
     out.forEach(p => { if (p.bad > (opts.tolBad ?? 1)) warnings.push(`${p.name}: restano ${SS.fmt(p.bad, 0)} mm² di sbalzo che vogliono i supporti`); });
     items.forEach(it => { if (it.oversize) warnings.push(`${it.name}: non entra nel piatto (${SS.fmt(it.w, 0)} × ${SS.fmt(it.d, 0)} mm)`); });
     out.forEach(p => { if (p.pm.h > bed.h) warnings.push(`${p.name}: è più alto della stampante (${SS.fmt(p.pm.h, 0)} mm)`); });
+    if (colored) {
+      const tiny = out.filter(p => p.vol < 50).length;
+      if (tiny > 10) warnings.push(`${tiny} pezzi colorati sono molto piccoli (sotto 0,05 cm³): il modello è pensato per una stampa a più colori, così sono tanti pezzetti da incollare`);
+    }
     joints.forEach((j, i) => { if (j.warn) warnings.push(`Taglio ${i + 1}: ${j.warn}`); });
-    return { pieces: out, joints, pins, items, nPlates, plateNames, bed, warnings };
+    return { pieces: out, joints, pins, items, nPlates, plateNames, bed, warnings, colored };
   }
 
   // tutto quello che serve ai file da scaricare
   function exportFiles(res, kind, title) {
-    const items = res.items.map(it => ({ name: it.name + (res.nPlates > 1 ? ` (piatto ${it.plate + 1})` : ''), plate: it.plate, mesh: it.mesh }));
+    const items = res.items.map(it => ({ name: it.name + (res.nPlates > 1 ? ` (piatto ${it.plate + 1})` : ''), plate: it.plate, mesh: it.mesh, ext: res.colored ? it.ext : 1 }));
     if (kind === 'plates') return [[title + '.3mf', SS.build3MFPlates(items, res.nPlates, res.bed, title, res.plateNames)]];
     const files = [];
     for (let p = 0; p < res.nPlates; p++) {
       const its = items.filter(it => it.plate === p);
-      if (kind === 'plain') files.push([`${title}_piatto-${p + 1}.3mf`, SS.build3MFPlain(its, `${title} piatto ${p + 1}`)]);
-      else files.push([`${title}_piatto-${p + 1}.stl`, SS.buildSTL(its.map(it => it.mesh))]);
+      const tag = res.colored && its.length ? `_colore-${its[0].ext}` : '';
+      if (kind === 'plain') files.push([`${title}_piatto-${p + 1}${tag}.3mf`, SS.build3MFPlain(its, `${title} piatto ${p + 1}`)]);
+      else files.push([`${title}_piatto-${p + 1}${tag}.stl`, SS.buildSTL(its.map(it => it.mesh))]);
     }
     return [[`${title}_${kind === 'plain' ? '3mf' : 'stl'}-per-piatto.zip`, SS.zip(files)]];
   }
@@ -1757,7 +1868,7 @@ ${build.join('\n')}
 // Ogni risposta riporta l'id della richiesta. Se il worker non parte (Safari da file://) lo stesso codice gira nella pagina.
 (function (root) {
   const SS = root.SS;
-  let base = null, last = null;                   // Taglia
+  let base = null, parts = null, last = null;     // Taglia (parts: un solido per colore, se il 3MF è a colori)
   const T = { base: null, preps: [], img: null };  // Texture
 
   const meshMsg = (m) => ({ pos: m.pos, tri: m.tri });
@@ -1777,27 +1888,28 @@ ${build.join('\n')}
         return reply({ type: 'ready' });
       }
       case 'load': {
-        if (base) SS.free(base); base = null; last = null;
+        if (base) SS.free(base); if (parts) SS.free(...parts.map(p => p.m)); base = null; parts = null; last = null;
         const r = await SS.loadModel(msg.name, new Uint8Array(msg.bytes));
-        base = r.m;
+        base = r.m; parts = r.colorParts;
         const mesh = SS.toMesh(base), P = SS.prep(mesh), ov = msg.overhang;
         const asIs = SS.analyze(P, [0, 0, 1], ov);
-        const comps = base.decompose(); let bestBad = 0;
+        const comps = SS.rootPieces(base, parts).map(p => p.m); let bestBad = 0;
         for (const c of comps) { const cm = SS.toMesh(c); bestBad += SS.bestOrientation(c, SS.prep(cm), ov).bad; SS.free(c); }
+        const colorInfo = parts ? parts.map(p => ({ ext: p.ext, hex: p.hex, vol: p.m.volume() })) : null;
         const bb = base.boundingBox();
-        return reply({ type: 'loaded', mesh: meshMsg(mesh), flags: asIs.flags, stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: base.volume(), bodies: comps.length, badAsIs: asIs.bad, badBest: bestBad, min: bb.min, max: bb.max, names: r.names } }, [mesh.pos.buffer, mesh.tri.buffer, asIs.flags.buffer]);
+        return reply({ type: 'loaded', mesh: meshMsg(mesh), flags: asIs.flags, stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: base.volume(), bodies: comps.length, colors: colorInfo, painted: r.painted, badAsIs: asIs.bad, badBest: bestBad, min: bb.min, max: bb.max, names: r.names } }, [mesh.pos.buffer, mesh.tri.buffer, asIs.flags.buffer]);
       }
       case 'search': {
         if (!base) throw new Error('Prima apri un modello');
-        const s = SS.search(base, msg.opts, (p) => post({ id: msg.id, type: 'progress', ...p }));
+        const s = SS.search(base, { ...msg.opts, parts }, (p) => post({ id: msg.id, type: 'progress', ...p }));
         return reply({ type: 'cuts', cuts: s.cuts, info: { pieces: s.pieces, bad: s.bad, rootBad: s.rootBad, evals: s.evals, ms: s.ms, stoppedForTime: s.stoppedForTime } });
       }
       case 'process': {
         if (!base) throw new Error('Prima apri un modello');
-        last = SS.process(base, msg.cuts, msg.opts);
-        const pieces = last.pieces.map(p => ({ name: p.name, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
-        const items = last.items.map(it => ({ name: it.name, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
-        return reply({ type: 'result', pieces, items, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
+        last = SS.process(base, msg.cuts, { ...msg.opts, parts });
+        const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
+        const items = last.items.map(it => ({ name: it.name, ext: it.ext, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
+        return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
       }
       case 'export': {
         if (!last) throw new Error('Niente da esportare');
@@ -1808,7 +1920,7 @@ ${build.join('\n')}
       // ---------- Texture ----------
       case 'texLoad': {
         if (T.base) SS.free(T.base); T.base = null; T.preps = [];
-        const r = await SS.loadModel(msg.name, new Uint8Array(msg.bytes));
+        const r = await SS.loadModel(msg.name, new Uint8Array(msg.bytes), { colors: false });
         T.base = r.m;
         const mesh = SS.toMesh(T.base), bb = T.base.boundingBox();
         return reply({ type: 'loaded', mesh: meshMsg(mesh), stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: T.base.volume(), area: T.base.surfaceArea(), min: bb.min, max: bb.max } }, [mesh.pos.buffer, mesh.tri.buffer]);
@@ -13075,6 +13187,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     // ================= VISTA 3D =================
     const group = new THREE.Group(); group.visible = false; V.scene.add(group);
     const COLORS = ['#6f9fd6', '#e39b54', '#79b779', '#c58ac8', '#d6c05a', '#5fbfbf', '#de7f7f', '#9a8fd8', '#b7a47a', '#8cb7dd', '#e0a6c4', '#a3c96b'];
+    // colore di un pezzo: quello del filamento se il 3MF è a colori, se no uno della tavolozza
+    const pieceColor = (i) => { const p = result && result.pieces[i]; return p && result.colored ? (p.hex || COLORS[(p.ext - 1) % COLORS.length]) : COLORS[i % COLORS.length]; };
     const BAD = new THREE.Color('#d23a2c'), TOL = new THREE.Color('#e8b43a');
     let pieceObjs = [], planeObjs = [], hover = null;
     function geom(mesh, flags, color, offset) {
@@ -13119,7 +13233,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
           result.pieces.forEach((p, i) => {
             const c = centerOf(p.mesh), dir = [c[0] - model.center[0], c[1] - model.center[1], c[2] - model.center[2]];
             const off = dir.map(v => v * explode * 0.8);
-            const m = new THREE.Mesh(geom(p.mesh, p.flags, COLORS[i % COLORS.length], off), pieceMat());
+            const m = new THREE.Mesh(geom(p.mesh, p.flags, pieceColor(i), off), pieceMat());
             m.userData.piece = i; group.add(m); pieceObjs.push(m);
           });
           const pinMat = new THREE.MeshStandardMaterial({ color: '#3a3f3d', roughness: 0.5 });
@@ -13145,14 +13259,14 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
           plate.position.set(ox + bed.w / 2, oy + bed.d / 2, -0.05); group.add(plate);
           const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(bed.w, bed.d)), new THREE.LineBasicMaterial({ color: '#5b6662' }));
           edge.position.copy(plate.position); group.add(edge);
-          group.add(label(`Piatto ${p + 1}`, [ox + bed.w / 2, oy + bed.d + bed.d * 0.06, 0], bed.d * 0.07));
+          group.add(label(result.colored ? `Piatto ${p + 1} · ${result.plateNames[p].split(' – ')[0].toLowerCase()}` : `Piatto ${p + 1}`, [ox + bed.w / 2, oy + bed.d + bed.d * 0.06, 0], bed.d * 0.07));
           box.expandByPoint(new THREE.Vector3(ox, oy, 0)); box.expandByPoint(new THREE.Vector3(ox + bed.w, oy + bed.d, 0));
         }
         let maxH = 10;
         for (const it of result.items) {
           const [ox, oy] = plateOrigin(it.plate, n, bed);
           const flags = it.pin ? null : result.pieces[it.piece].flags;
-          const m = new THREE.Mesh(geom(it.mesh, flags, it.pin ? '#7d8581' : COLORS[it.piece % COLORS.length], [ox, oy, 0]), pieceMat());
+          const m = new THREE.Mesh(geom(it.mesh, flags, it.pin ? '#7d8581' : pieceColor(it.piece), [ox, oy, 0]), pieceMat());
           if (!it.pin) { m.userData.piece = it.piece; pieceObjs.push(m); }
           group.add(m);
           maxH = Math.max(maxH, boundsOf(it.mesh).max[2]);
@@ -13262,6 +13376,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         const s = r.stats, dim = [0, 1, 2].map(k => fmt(s.max[k] - s.min[k], 1)).join(' × ');
         dz.innerHTML = `<b>${esc(file.name)}</b><br>clic per aprirne un altro`;
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
+          + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
+          + (s.painted ? `<span class="bad">Colori dipinti a pennello: non li posso separare, i pezzi escono di un colore solo.</span><br>` : '')
           + (s.simplified ? `Alleggerito a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
           + `Sbalzo da sostenere: <b class="${s.badAsIs > 1 ? 'bad' : ''}">${fmt(s.badAsIs / 100, 1)} cm²</b> così com'è, <b class="${s.badBest > 1 ? 'bad' : ''}">${fmt(s.badBest / 100, 1)} cm²</b> girato nel modo migliore`;
         view = 'model'; renderBar();
@@ -13387,7 +13503,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       const r = result;
       const pinsBy = new Map(); for (const j of r.joints) for (const p of j.pins) pinsBy.set(p.length, (pinsBy.get(p.length) || 0) + 1);
       const plateOf = new Map(r.items.filter(it => !it.pin).map(it => [it.piece, it.plate]));
-      const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 ? 'bad' : ''}">${p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
+      const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${pieceColor(i)}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 ? 'bad' : ''}">${p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
       const pins = [...pinsBy].map(([l, n]) => `${n} esagonali ${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
       resBox.className = '';
       resBox.innerHTML = `<table class="pieces">${rows}</table>`

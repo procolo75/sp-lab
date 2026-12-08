@@ -82,6 +82,8 @@
     // ================= VISTA 3D =================
     const group = new THREE.Group(); group.visible = false; V.scene.add(group);
     const COLORS = ['#6f9fd6', '#e39b54', '#79b779', '#c58ac8', '#d6c05a', '#5fbfbf', '#de7f7f', '#9a8fd8', '#b7a47a', '#8cb7dd', '#e0a6c4', '#a3c96b'];
+    // colore di un pezzo: quello del filamento se il 3MF è a colori, se no uno della tavolozza
+    const pieceColor = (i) => { const p = result && result.pieces[i]; return p && result.colored ? (p.hex || COLORS[(p.ext - 1) % COLORS.length]) : COLORS[i % COLORS.length]; };
     const BAD = new THREE.Color('#d23a2c'), TOL = new THREE.Color('#e8b43a');
     let pieceObjs = [], planeObjs = [], hover = null;
     function geom(mesh, flags, color, offset) {
@@ -126,7 +128,7 @@
           result.pieces.forEach((p, i) => {
             const c = centerOf(p.mesh), dir = [c[0] - model.center[0], c[1] - model.center[1], c[2] - model.center[2]];
             const off = dir.map(v => v * explode * 0.8);
-            const m = new THREE.Mesh(geom(p.mesh, p.flags, COLORS[i % COLORS.length], off), pieceMat());
+            const m = new THREE.Mesh(geom(p.mesh, p.flags, pieceColor(i), off), pieceMat());
             m.userData.piece = i; group.add(m); pieceObjs.push(m);
           });
           const pinMat = new THREE.MeshStandardMaterial({ color: '#3a3f3d', roughness: 0.5 });
@@ -152,14 +154,14 @@
           plate.position.set(ox + bed.w / 2, oy + bed.d / 2, -0.05); group.add(plate);
           const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(bed.w, bed.d)), new THREE.LineBasicMaterial({ color: '#5b6662' }));
           edge.position.copy(plate.position); group.add(edge);
-          group.add(label(`Piatto ${p + 1}`, [ox + bed.w / 2, oy + bed.d + bed.d * 0.06, 0], bed.d * 0.07));
+          group.add(label(result.colored ? `Piatto ${p + 1} · ${result.plateNames[p].split(' – ')[0].toLowerCase()}` : `Piatto ${p + 1}`, [ox + bed.w / 2, oy + bed.d + bed.d * 0.06, 0], bed.d * 0.07));
           box.expandByPoint(new THREE.Vector3(ox, oy, 0)); box.expandByPoint(new THREE.Vector3(ox + bed.w, oy + bed.d, 0));
         }
         let maxH = 10;
         for (const it of result.items) {
           const [ox, oy] = plateOrigin(it.plate, n, bed);
           const flags = it.pin ? null : result.pieces[it.piece].flags;
-          const m = new THREE.Mesh(geom(it.mesh, flags, it.pin ? '#7d8581' : COLORS[it.piece % COLORS.length], [ox, oy, 0]), pieceMat());
+          const m = new THREE.Mesh(geom(it.mesh, flags, it.pin ? '#7d8581' : pieceColor(it.piece), [ox, oy, 0]), pieceMat());
           if (!it.pin) { m.userData.piece = it.piece; pieceObjs.push(m); }
           group.add(m);
           maxH = Math.max(maxH, boundsOf(it.mesh).max[2]);
@@ -269,6 +271,8 @@
         const s = r.stats, dim = [0, 1, 2].map(k => fmt(s.max[k] - s.min[k], 1)).join(' × ');
         dz.innerHTML = `<b>${esc(file.name)}</b><br>clic per aprirne un altro`;
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
+          + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
+          + (s.painted ? `<span class="bad">Colori dipinti a pennello: non li posso separare, i pezzi escono di un colore solo.</span><br>` : '')
           + (s.simplified ? `Alleggerito a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
           + `Sbalzo da sostenere: <b class="${s.badAsIs > 1 ? 'bad' : ''}">${fmt(s.badAsIs / 100, 1)} cm²</b> così com'è, <b class="${s.badBest > 1 ? 'bad' : ''}">${fmt(s.badBest / 100, 1)} cm²</b> girato nel modo migliore`;
         view = 'model'; renderBar();
@@ -394,7 +398,7 @@
       const r = result;
       const pinsBy = new Map(); for (const j of r.joints) for (const p of j.pins) pinsBy.set(p.length, (pinsBy.get(p.length) || 0) + 1);
       const plateOf = new Map(r.items.filter(it => !it.pin).map(it => [it.piece, it.plate]));
-      const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 ? 'bad' : ''}">${p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
+      const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${pieceColor(i)}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 ? 'bad' : ''}">${p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
       const pins = [...pinsBy].map(([l, n]) => `${n} esagonali ${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
       resBox.className = '';
       resBox.innerHTML = `<table class="pieces">${rows}</table>`
