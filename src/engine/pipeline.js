@@ -22,7 +22,7 @@
       for (const pin of pins) byLen.set(pin.length, (byLen.get(pin.length) || 0) + 1);
       for (const [len, count] of byLen) {
         const pm = SS.orientForPrint(SS.pinMesh(opts.pins, len), [0, 0, 1], bed);
-        for (let k = 0; k < count; k++) items.push({ name: `Perno Ø${SS.fmt(opts.pins.diam, 2)}×${SS.fmt(len)}`, pin: true, w: pm.w, d: pm.d, pm });
+        for (let k = 0; k < count; k++) items.push({ name: `Perno esagonale ${SS.fmt(opts.pins.diam, 2)}×${SS.fmt(len)}`, pin: true, w: pm.w, d: pm.d, pm });
       }
     }
     const nPlates = SS.pack(items, bed);

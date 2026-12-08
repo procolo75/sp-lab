@@ -1,4 +1,5 @@
-// Fori per i perni sulle facce di taglio. I perni (stampati a parte, o tondino/filamento) entrano metà per pezzo.
+// Fori per i perni sulle facce di taglio. I perni sono esagonali (stampati a parte) ed entrano metà per pezzo.
+// La misura del perno è la larghezza tra due facce opposte; il foro è lo stesso esagono più il gioco.
 (function (root) {
   const SS = root.SS;
   const { basis, mat4, transpose, add, scale, free } = SS;
@@ -73,9 +74,10 @@
   }
 
   // fori dei perni per un taglio: ritorna il solido da sottrarre e i perni messi
+  const HEX = 1 / Math.cos(Math.PI / 6);   // da metà larghezza tra le facce al raggio dei vertici
   function makePins(m, cs, n, d, o) {
     const { Manifold } = SS.W;
-    const rHole = (o.diam + o.gioco) / 2, wall = o.parete ?? 1.2, depth0 = o.lunghezza / 2 + 0.5;
+    const rHole = (o.diam + o.gioco) / 2 * HEX, wall = o.parete ?? 1.2, depth0 = o.lunghezza / 2 + 0.5;
     const maxPins = cs.area() > 3000 ? 3 : 2;
     const pts = pinPoints(cs, rHole, wall, maxPins).map(p => ({ p, spare: false }));
     if (pts.length > 1) pts.push(...pinPoints(cs, rHole, wall, 1).map(p => ({ p, spare: true })));   // riserva: il punto più interno, se gli altri non vanno
@@ -92,7 +94,7 @@
         if (got >= full * 0.995) { ok = depth; break; }
       }
       if (!ok) continue;
-      holes.push(Manifold.cylinder(2 * ok, rHole, rHole, 32, true).transform(mat4(RT, c)));
+      holes.push(Manifold.cylinder(2 * ok, rHole, rHole, 6, true).transform(mat4(RT, c)));
       pins.push({ c, n, depth: ok, length: Math.round((2 * ok - 1) * 10) / 10 });
     }
     const solid = holes.length ? Manifold.union(holes) : null;
@@ -100,18 +102,18 @@
     return { solid, pins };
   }
 
-  // perno da stampare: cilindro sdraiato lungo x con il fondo appiattito e le punte smussate
+  // perno da stampare: prisma esagonale sdraiato lungo x, appoggiato su una faccia, con le punte smussate
   function pinMesh(o, length) {
     const { Manifold } = SS.W;
-    const r = o.diam / 2, ch = Math.min(0.4, r * 0.3);
-    const body = Manifold.cylinder(length - 2 * ch, r, r, 32, true);
-    const t1 = Manifold.cylinder(ch, r, r - ch, 32).translate([0, 0, (length - 2 * ch) / 2]);
-    const t2 = Manifold.cylinder(ch, r - ch, r, 32).translate([0, 0, -(length - 2 * ch) / 2 - ch]);
+    const r = o.diam / 2 * HEX, ch = Math.min(0.4, o.diam * 0.15);
+    const body = Manifold.cylinder(length - 2 * ch, r, r, 6, true);
+    const t1 = Manifold.cylinder(ch, r, r - ch, 6).translate([0, 0, (length - 2 * ch) / 2]);
+    const t2 = Manifold.cylinder(ch, r - ch, r, 6).translate([0, 0, -(length - 2 * ch) / 2 - ch]);
     const u = Manifold.union([body, t1, t2]);
-    const lying = u.rotate([0, 90, 0]);
-    const flat = lying.trimByPlane([0, 0, 1], -r + o.diam * 0.12);
-    const mesh = SS.toMesh(flat);
-    free(body, t1, t2, u, lying, flat);
+    // ruotato di 30° la faccia (non lo spigolo) finisce sotto quando si sdraia
+    const lying = u.rotate([0, 0, 30]).rotate([0, 90, 0]);
+    const mesh = SS.toMesh(lying);
+    free(body, t1, t2, u, lying);
     return mesh;
   }
 

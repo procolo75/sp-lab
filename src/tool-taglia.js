@@ -12,14 +12,14 @@
       ['bambu-a1', 'Bambu Lab A1', 256, 256, 256], ['bambu-a1-mini', 'Bambu Lab A1 mini', 180, 180, 180], ['bambu-p1s', 'Bambu Lab P1S / X1C', 256, 256, 256],
       ['prusa-mk4', 'Prusa MK4', 250, 210, 220], ['prusa-mini', 'Prusa MINI', 180, 180, 180], ['ender3-v3', 'Creality Ender 3 V3', 220, 220, 250], ['custom', 'Personalizzata', 0, 0, 0],
     ];
-    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, maxCuts: 4, pref: '150' };
+    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150' };
     const KEY = 'splab.taglia.v1';
     let S = { ...DEF };
     try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('senzaSupporti.v1') || '{}')); } catch (e) {}
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
     const overhang = () => ({ angle: S.angle, bridge: S.bridge });
     const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1 });
-    const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: S.maxCuts, piecePenalty: +S.pref, timeLimit: 90, beam: 3 });
+    const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3 });
 
     // ================= STATO =================
     let model = null, cuts = [], result = null, selCut = -1, selPiece = -1, view = 'model', explode = 0.25, showPlanes = true;
@@ -55,27 +55,26 @@
     R.bridge = ui.num({ label: 'Ponti fino a', unit: 'mm', min: 0, max: 40, step: 0.5, value: S.bridge, help: 'Le zone a sbalzo strette fino a questa misura si stampano a ponte e non contano come errore.', on: (v, soft) => !soft && setS('bridge', v) });
     s1.rows.append(R.printer, R.bedW, R.bedD, R.bedH, R.angle, R.bridge);
     R.pinsOn = ui.bool({ label: 'Fori per i perni', value: S.pinsOn, help: 'Due o tre fori per taglio, dove la sezione è abbastanza larga: i perni tengono i pezzi allineati mentre incolli.', on: (v) => setS('pinsOn', v) });
-    R.pinPreset = ui.select({ label: 'Perni da', value: '', options: [['', 'misura mia'], ['1.75', 'filamento 1,75'], ['3', 'Ø 3 mm'], ['4', 'Ø 4 mm'], ['5', 'Ø 5 mm'], ['6', 'Ø 6 mm']], on: (v) => { if (!v) return; remember('S:pin'); S.pinDiam = +v; if (S.pinDiam < 2) S.pinGap = 0.15; save(); showSettings(); changed(); } });
-    R.pinDiam = ui.num({ label: 'Diametro', unit: 'mm', min: 1, max: 12, step: 0.05, value: S.pinDiam, on: (v, soft) => !soft && setS('pinDiam', v) });
+    R.pinPreset = ui.select({ label: 'Perni da', value: '', options: [['', 'misura mia'], ['3', 'esagono 3 mm'], ['4', 'esagono 4 mm'], ['5', 'esagono 5 mm'], ['6', 'esagono 6 mm']], on: (v) => { if (!v) return; remember('S:pin'); S.pinDiam = +v; save(); showSettings(); changed(); } });
+    R.pinDiam = ui.num({ label: 'Larghezza', unit: 'mm', min: 2, max: 12, step: 0.05, value: S.pinDiam, help: 'Perni esagonali: misura tra due facce opposte. Un tondino dello stesso diametro entra lo stesso.', on: (v, soft) => !soft && setS('pinDiam', v) });
     R.pinLen = ui.num({ label: 'Lunghezza', unit: 'mm', min: 4, max: 60, step: 1, value: S.pinLen, help: 'Si accorcia da sola dove il pezzo è sottile.', on: (v, soft) => !soft && setS('pinLen', v) });
     R.pinGap = ui.num({ label: 'Gioco del foro', unit: 'mm', min: 0, max: 1, step: 0.05, value: S.pinGap, on: (v, soft) => !soft && setS('pinGap', v) });
     R.pinPrint = ui.bool({ label: 'Stampa anche i perni', value: S.pinPrint, on: (v) => setS('pinPrint', v) });
     s2.rows.append(R.pinsOn, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
-    R.maxCuts = ui.num({ label: 'Tagli al massimo', min: 1, max: 8, step: 1, value: S.maxCuts, on: (v, soft) => !soft && setS('maxCuts', v, false) });
     R.pref = ui.select({ label: 'Preferisci', value: S.pref, options: [['400', 'meno pezzi'], ['150', 'via di mezzo'], ['40', 'meno sbalzi']], on: (v) => setS('pref', v, false) });
     const btns = document.createElement('div'); btns.className = 'btnrow';
     btns.innerHTML = '<button class="btn primary" type="button" data-cmd="cutPropose">Proponi i tagli</button><button class="btn" type="button" data-cmd="cutAdd">+ Taglio a mano</button>';
     const cutsBox = document.createElement('div'); cutsBox.id = 'cuts';
-    s3.rows.append(R.maxCuts, R.pref, btns, cutsBox);
+    s3.rows.append(R.pref, btns, cutsBox);
     const resBox = document.createElement('div'); resBox.className = 'note'; resBox.textContent = 'Apri un modello per vedere i pezzi.';
     const exBtns = document.createElement('div'); exBtns.className = 'btnrow';
-    exBtns.innerHTML = '<button class="btn primary" type="button" data-cmd="export3mf">3MF con i piatti</button><button class="btn" type="button" data-cmd="cutExportPlain">3MF per piatto</button><button class="btn" type="button" data-cmd="exportStl">STL per piatto</button>';
-    const exHelp = document.createElement('p'); exHelp.className = 'note'; exHelp.textContent = 'Il 3MF con i piatti si apre in Anycubic Slicer Next, Bambu Studio e OrcaSlicer. Per gli altri slicer: un 3MF o un STL per ogni piatto, in uno zip.';
+    exBtns.innerHTML = '<button class="btn primary" type="button" data-cmd="export3mf">Esporta 3MF</button>';
+    const exHelp = document.createElement('p'); exHelp.className = 'note'; exHelp.textContent = 'Si apre in Anycubic Slicer Next (anche Bambu Studio e OrcaSlicer) con i pezzi già sui piatti. Per altri slicer: File › STL o 3MF, uno per piatto.';
     s4.rows.append(resBox, exBtns, exHelp);
     function showSettings() {
-      for (const k of ['bedW', 'bedD', 'bedH', 'angle', 'bridge', 'pinDiam', 'pinLen', 'pinGap', 'maxCuts']) R[k].set(S[k]);
+      for (const k of ['bedW', 'bedD', 'bedH', 'angle', 'bridge', 'pinDiam', 'pinLen', 'pinGap']) R[k].set(S[k]);
       R.printer.set(S.printer); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
-      R.pinPreset.set(['1.75', '3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
+      R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
       for (const k of ['pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
     }
     showSettings();
@@ -132,7 +131,7 @@
           });
           const pinMat = new THREE.MeshStandardMaterial({ color: '#3a3f3d', roughness: 0.5 });
           for (const j of result.joints) for (const pin of j.pins) {
-            const cyl = new THREE.Mesh(new THREE.CylinderGeometry(S.pinDiam / 2, S.pinDiam / 2, pin.length, 16), pinMat.clone());
+            const cyl = new THREE.Mesh(new THREE.CylinderGeometry(S.pinDiam / Math.sqrt(3), S.pinDiam / Math.sqrt(3), pin.length, 6), pinMat.clone());
             cyl.position.set(pin.c[0], pin.c[1], pin.c[2]);
             cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(pin.n[0], pin.n[1], pin.n[2]));
             group.add(cyl);
@@ -396,7 +395,7 @@
       const pinsBy = new Map(); for (const j of r.joints) for (const p of j.pins) pinsBy.set(p.length, (pinsBy.get(p.length) || 0) + 1);
       const plateOf = new Map(r.items.filter(it => !it.pin).map(it => [it.piece, it.plate]));
       const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 ? 'bad' : ''}">${p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
-      const pins = [...pinsBy].map(([l, n]) => `${n} × Ø${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
+      const pins = [...pinsBy].map(([l, n]) => `${n} esagonali ${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
       resBox.className = '';
       resBox.innerHTML = `<table class="pieces">${rows}</table>`
         + (pins ? `<p class="note">Perni: ${pins}${S.pinPrint ? ' (stampati sul piatto ' + [...new Set(r.items.filter(it => it.pin).map(it => it.plate + 1))].join(', ') + ')' : ' (da procurare)'}.</p>` : '')

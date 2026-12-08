@@ -352,11 +352,11 @@ Per i modelli scaricati che, così come sono, vorrebbero tanti supporti (animali
 
 1. Strumento **Taglia** (barra a sinistra o ⌥2), poi apri un `.stl` o `.3mf` con **File › Apri** (⌘O), col riquadro in alto o trascinandolo nella finestra. In rosso le zone che vorrebbero i supporti, in giallo gli sbalzi piccoli che la stampante regge.
 2. Scegli la stampante (o le misure del piatto), lo **sbalzo massimo** (di solito 45°) e fin dove arrivano i **ponti**.
-3. **Proponi i tagli** (P) cerca dove dividere il modello perché ogni pezzo, girato sul lato migliore, si stampi senza supporti: prova i piani lungo gli assi e lungo le zone a sbalzo, e preferisce pochi pezzi con sezioni larghe. **+ Taglio a mano** (N) ne aggiunge uno.
+3. **Proponi i tagli** (P) cerca dove dividere il modello perché ogni pezzo, girato sul lato migliore, si stampi senza supporti: prova i piani lungo gli assi e lungo le zone a sbalzo, e preferisce pochi pezzi con sezioni larghe (al massimo 4 tagli; *Preferisci* sceglie tra meno pezzi e meno sbalzi). **+ Taglio a mano** (N) ne aggiunge uno.
 4. Ogni taglio si regola dalla sua scheda (posizione, rotazione, inclinazione, X/Y/Z, "un pezzo solo") oppure direttamente nella vista: **clic sul piano** per sceglierlo, poi trascina la freccia (**Sposta**, W) o gli anelli (**Ruota**, E). **Canc** lo elimina, ⌘Z annulla.
-5. **Perni**: due o tre fori per taglio dove la sezione è larga abbastanza (diametro, lunghezza e gioco a scelta, anche per spezzoni di filamento da 1,75). I perni si possono stampare sul piatto insieme ai pezzi.
+5. **Perni**: due o tre fori esagonali per taglio dove la sezione è larga abbastanza (larghezza tra le facce, lunghezza e gioco a scelta). I perni esagonali si stampano sul piatto insieme ai pezzi, sdraiati su una faccia; al loro posto va bene anche un tondino dello stesso diametro.
 6. La vista **Piatti** mostra i pezzi già girati e disposti; clic su un pezzo per ritrovarlo nella tabella.
-7. **Scarica 3MF** (⌘E) crea un unico 3MF con tutti i piatti, che si apre così in Anycubic Slicer Next, Bambu Studio e OrcaSlicer. Per gli altri slicer: **File › Esporta 3MF, uno per piatto** o **STL per piatto** (in uno zip).
+7. **Esporta 3MF** (⌘E) crea un unico 3MF con tutti i piatti, che si apre così in Anycubic Slicer Next, Bambu Studio e OrcaSlicer. Per gli altri slicer: **File › Esporta 3MF, uno per piatto** o **STL per piatto** (in uno zip).
 
 I modelli sopra il milione di triangoli si alleggeriscono all'apertura (lo scarto è di centesimi di millimetro).
 
