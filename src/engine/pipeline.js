@@ -8,14 +8,20 @@
     const say = (frac, testo) => opts.progress && opts.progress({ fase: 'pezzi', frac, testo });
     say(0.05, 'Taglio i pezzi e faccio i fori dei perni');
     const { pieces, joints } = SS.applyCuts(base, cuts, opts);
-    const colored = !!opts.parts, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
-    pieces.sort((a, b) => (a.ext - b.ext) || (b.m.volume() - a.m.volume()));
+    // a colori se le parti hanno filamenti diversi (con la divisione per oggetti possono essere tutte dello stesso)
+    const colored = !!opts.parts && new Set(opts.parts.map(c => c.ext)).size > 1, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
+    for (const p of pieces) if (p.name) p.name = p.name.replace(/\.(stl|obj|3mf|step|stp)$/i, '');
+    const nameCount = new Map(); for (const p of pieces) if (p.name) nameCount.set(p.name, (nameCount.get(p.name) || 0) + 1);
+    const nameSeen = new Map();
+    pieces.sort((a, b) => (colored ? a.ext - b.ext : 0) || (b.m.volume() - a.m.volume()));
     const out = pieces.map((p, i) => {
       say(0.3 + 0.6 * i / pieces.length, `Giro i pezzi per la stampa (${i + 1} di ${pieces.length})`);
       const mesh = SS.toMesh(p.m), P = SS.prep(mesh);
       const best = SS.bestOrientation(p.m, P, ov);
       const pm = SS.orientForPrint(mesh, best.u, bed);
-      const r = { name: `Pezzo ${i + 1}` + (colored ? ` (colore ${p.ext})` : ''), ext: p.ext || 1, hex: hexOf.get(p.ext) || null, mesh, flags: best.flags, bad: best.bad, tolerated: best.tolerated, contact: best.contact, u: best.u, vol: p.m.volume(), pm };
+      let nm = `Pezzo ${i + 1}`;
+      if (p.name) { const k = (nameSeen.get(p.name) || 0) + 1; nameSeen.set(p.name, k); nm = nameCount.get(p.name) > 1 ? `${p.name} ${k}` : p.name; }
+      const r = { name: nm + (colored ? ` (colore ${p.ext})` : ''), ext: p.ext || 1, hex: hexOf.get(p.ext) || null, mesh, flags: best.flags, bad: best.bad, tolerated: best.tolerated, contact: best.contact, u: best.u, vol: p.m.volume(), pm };
       SS.free(p.m);
       return r;
     });

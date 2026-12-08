@@ -12,14 +12,14 @@
       ['bambu-a1', 'Bambu Lab A1', 256, 256, 256], ['bambu-a1-mini', 'Bambu Lab A1 mini', 180, 180, 180], ['bambu-p1s', 'Bambu Lab P1S / X1C', 256, 256, 256],
       ['prusa-mk4', 'Prusa MK4', 250, 210, 220], ['prusa-mini', 'Prusa MINI', 180, 180, 180], ['ender3-v3', 'Creality Ender 3 V3', 220, 220, 250], ['custom', 'Personalizzata', 0, 0, 0],
     ];
-    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150' };
+    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150', byObject: false };
     const KEY = 'splab.taglia.v1';
     let S = { ...DEF };
     try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('senzaSupporti.v1') || '{}')); } catch (e) {}
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
     const overhang = () => ({ angle: S.angle, bridge: S.bridge });
-    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1 });
-    const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3 });
+    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1, byObject: S.byObject });
+    const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3, byObject: S.byObject });
 
     // ================= STATO =================
     let model = null, cuts = [], result = null, selCut = -1, selPiece = -1, view = 'model', explode = 0.25, showPlanes = true;
@@ -61,11 +61,12 @@
     R.pinGap = ui.num({ label: 'Gioco del foro', unit: 'mm', min: 0, max: 1, step: 0.05, value: S.pinGap, on: (v, soft) => !soft && setS('pinGap', v) });
     R.pinPrint = ui.bool({ label: 'Stampa anche i perni', value: S.pinPrint, on: (v) => setS('pinPrint', v) });
     s2.rows.append(R.pinsOn, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
+    R.byObject = ui.bool({ label: 'Dividi per oggetti', value: S.byObject, help: 'Ogni oggetto del file (per esempio cappello, sciarpa, corpo) diventa un pezzo a sé; poi i tagli contro i supporti lavorano su ognuno. Dove due oggetti si sovrappongono vince il più piccolo.', on: (v) => setS('byObject', v) });
     R.pref = ui.select({ label: 'Preferisci', value: S.pref, options: [['400', 'meno pezzi'], ['150', 'via di mezzo'], ['40', 'meno sbalzi']], on: (v) => setS('pref', v, false) });
     const btns = document.createElement('div'); btns.className = 'btnrow';
     btns.innerHTML = '<button class="btn primary" type="button" data-cmd="cutPropose">Proponi i tagli</button><button class="btn" type="button" data-cmd="cutAdd">+ Taglio a mano</button>';
     const cutsBox = document.createElement('div'); cutsBox.id = 'cuts';
-    s3.rows.append(R.pref, btns, cutsBox);
+    s3.rows.append(R.byObject, R.pref, btns, cutsBox);
     const resBox = document.createElement('div'); resBox.className = 'note'; resBox.textContent = 'Apri un modello per vedere i pezzi.';
     const exBtns = document.createElement('div'); exBtns.className = 'btnrow';
     exBtns.innerHTML = '<button class="btn primary" type="button" data-cmd="export3mf">Esporta 3MF</button>';
@@ -73,7 +74,7 @@
     s4.rows.append(resBox, exBtns, exHelp);
     function showSettings() {
       for (const k of ['bedW', 'bedD', 'bedH', 'angle', 'bridge', 'pinDiam', 'pinLen', 'pinGap']) R[k].set(S[k]);
-      R.printer.set(S.printer); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
+      R.printer.set(S.printer); R.byObject.set(S.byObject); R.byObject.hidden = !(model && model.stats.objects); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
       R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
       for (const k of ['pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
     }
@@ -268,10 +269,11 @@
         const b = { min: r.stats.min, max: r.stats.max };
         model = { name: file.name, mesh: r.mesh, flags: r.flags, stats: r.stats, bmin: b.min, bmax: b.max,
           center: [0, 1, 2].map(k => (b.min[k] + b.max[k]) / 2), diag: Math.hypot(b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]) };
-        cuts = []; result = null; selCut = -1; selPiece = -1; hist.clear();
+        cuts = []; result = null; selCut = -1; selPiece = -1; hist.clear(); showSettings();
         const s = r.stats, dim = [0, 1, 2].map(k => fmt(s.max[k] - s.min[k], 1)).join(' × ');
         dz.innerHTML = `<b>${esc(file.name)}</b><br>clic per aprirne un altro`;
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
+          + (s.objects ? `${s.objects.length} oggetti: ${s.objects.map(o => esc(o.name || 'senza nome')).join(', ')}<br>` : '')
           + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
           + (s.painted ? `<span class="bad">Colori dipinti a pennello: dividerli per colore non si può fare. Il modello si taglia come un colore solo; per i colori stampalo intero con più filamenti.</span><br>` : '')
           + (s.simplified ? `<b>Alleggerito</b> da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')

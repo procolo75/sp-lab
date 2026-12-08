@@ -37,8 +37,8 @@
 
   // pezzi di partenza: i corpi del modello o, se è a colori, i corpi di ogni colore (ext = filamento)
   function rootPieces(base, parts) {
-    if (!parts) return base.decompose().map(m => ({ m, ext: 0 }));
-    return parts.flatMap(p => p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; }).map(m => ({ m, ext: p.ext })));
+    if (!parts) return base.decompose().map(m => ({ m, ext: 0, name: '' }));
+    return parts.flatMap(p => p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; }).map(m => ({ m, ext: p.ext, name: p.name || '' })));
   }
 
   // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
@@ -66,7 +66,7 @@
         const keep = comps.filter(c => { const ok = c.volume() > minVol; if (!ok) free(c); return ok; });
         if (keep.length < 2) { free(...keep); continue; }
         free(P.m);
-        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c, ext: P.ext })));
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c, ext: P.ext, name: P.name })));
         joint.pieces++;
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';

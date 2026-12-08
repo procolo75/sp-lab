@@ -3,7 +3,7 @@
 // Ogni risposta riporta l'id della richiesta. Se il worker non parte (Safari da file://) lo stesso codice gira nella pagina.
 (function (root) {
   const SS = root.SS;
-  let base = null, parts = null, last = null;     // Taglia (parts: un solido per colore, se il 3MF è a colori)
+  let base = null, parts = null, objects = null, last = null;     // Taglia (parts: un solido per colore, se il 3MF è a colori)
   const T = { base: null, preps: [], img: null };  // Texture
 
   const meshMsg = (m) => ({ pos: m.pos, tri: m.tri });
@@ -23,25 +23,25 @@
         return reply({ type: 'ready' });
       }
       case 'load': {
-        if (base) SS.free(base); if (parts) SS.free(...parts.map(p => p.m)); base = null; parts = null; last = null;
+        if (base) SS.free(base); if (parts) SS.free(...parts.map(p => p.m)); if (objects) SS.free(...objects.map(p => p.m)); base = null; parts = null; objects = null; last = null;
         const r = await SS.loadModel(msg.name, new Uint8Array(msg.bytes), { maxTri: 300000, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
-        base = r.m; parts = r.colorParts;
+        base = r.m; parts = r.colorParts; objects = r.objects;
         const mesh = SS.toMesh(base), P = SS.prep(mesh), ov = msg.overhang;
         const asIs = SS.analyze(P, [0, 0, 1], ov);
         const comps = SS.rootPieces(base, parts).map(p => p.m); let bestBad = 0;
         for (const c of comps) { const cm = SS.toMesh(c); bestBad += SS.bestOrientation(c, SS.prep(cm), ov).bad; SS.free(c); }
         const colorInfo = parts ? parts.map(p => ({ ext: p.ext, hex: p.hex, vol: p.m.volume() })) : null;
         const bb = base.boundingBox();
-        return reply({ type: 'loaded', mesh: meshMsg(mesh), flags: asIs.flags, stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: base.volume(), bodies: comps.length, colors: colorInfo, painted: r.painted, badAsIs: asIs.bad, badBest: bestBad, min: bb.min, max: bb.max, names: r.names } }, [mesh.pos.buffer, mesh.tri.buffer, asIs.flags.buffer]);
+        return reply({ type: 'loaded', mesh: meshMsg(mesh), flags: asIs.flags, stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: base.volume(), bodies: comps.length, colors: colorInfo, objects: objects ? objects.map(o => ({ name: o.name, ext: o.ext, vol: o.m.volume() })) : null, painted: r.painted, badAsIs: asIs.bad, badBest: bestBad, min: bb.min, max: bb.max, names: r.names } }, [mesh.pos.buffer, mesh.tri.buffer, asIs.flags.buffer]);
       }
       case 'search': {
         if (!base) throw new Error('Prima apri un modello');
-        const s = SS.search(base, { ...msg.opts, parts }, (p) => post({ id: msg.id, type: 'progress', ...p }));
+        const s = SS.search(base, { ...msg.opts, parts: msg.opts.byObject && objects ? objects : parts }, (p) => post({ id: msg.id, type: 'progress', ...p }));
         return reply({ type: 'cuts', cuts: s.cuts, info: { pieces: s.pieces, bad: s.bad, rootBad: s.rootBad, evals: s.evals, ms: s.ms, stoppedForTime: s.stoppedForTime } });
       }
       case 'process': {
         if (!base) throw new Error('Prima apri un modello');
-        last = SS.process(base, msg.cuts, { ...msg.opts, parts, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
+        last = SS.process(base, msg.cuts, { ...msg.opts, parts: msg.opts.byObject && objects ? objects : parts, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
         const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
         const items = last.items.map(it => ({ name: it.name, ext: it.ext, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
         return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });

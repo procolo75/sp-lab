@@ -205,11 +205,12 @@
   }
 
   // dalle parti colorate ai solidi per colore: dove due parti si sovrappongono vince la più piccola (occhi, bottoni, scritte)
-  function colorSolids(parts) {
+  // objs (facoltativo): riceve anche un solido per ogni parte/oggetto, col suo nome, per la divisione per oggetti
+  function colorSolids(parts, objs) {
     const { Manifold } = SS.W;
     const neg = parts.filter(p => p.negative), pos = parts.filter(p => !p.negative);
     const made = pos.map(p => {
-      try { return { ext: p.ext, m: manifoldFromSoup(p.soup).m }; }
+      try { return { ext: p.ext, name: p.name, m: manifoldFromSoup(p.soup).m }; }
       catch (e) { throw new Error(`La parte "${p.name || 'senza nome'}" non è un solido chiuso: riparala nello slicer e riprova.`); }
     });
     const negM = neg.length ? Manifold.union(neg.map(p => manifoldFromSoup(p.soup).m)) : null;
@@ -221,6 +222,7 @@
       else taken = Manifold.union([m]);
       if (negM) { const r = m.subtract(negM); SS.free(m); m = r; }
       if (m.isEmpty() || m.volume() < 0.5) { SS.free(m); continue; }
+      if (objs) objs.push({ ext: p.ext, name: p.name, m: Manifold.union([m]) });
       (byExt.get(p.ext) || byExt.set(p.ext, []).get(p.ext)).push(m);
     }
     SS.free(taken, negM);
@@ -243,27 +245,31 @@
   async function loadModel(name, u8, opts = {}) {
     const say = (frac, testo) => opts.progress && opts.progress({ fase: 'apertura', frac, testo });
     const maxTri = opts.maxTri ?? 1000000;
-    let soup, names = [], colorParts = null, painted = false, colors = [], simplified = 0, m;
+    let soup, names = [], colorParts = null, objects = null, painted = false, colors = [], simplified = 0, m;
     say(0.02, 'Leggo il file');
     if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) {
       const r = parse3MF(await unzip(u8));
       ({ soup, names, painted, colors } = r);
       const pos = r.parts.filter(p => !p.negative), exts = new Set(pos.map(p => p.ext));
       say(0.15, 'Costruisco il solido');
-      if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts);
+      const objs = opts.colors !== false && pos.length > 1 ? [] : null;
+      if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts, objs);
       // parti che si sovrappongono (scritte, anelli…) o negative: si uniscono come solidi, non come un'unica maglia
       // (se una parte da sola non è chiusa si torna alla maglia unica, come prima)
       else if (r.parts.length > 1 || r.parts.some(p => p.negative)) {
-        try { colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 }))); } catch (e) { if (r.parts.some(p => p.negative)) throw e; }
+        try { colorParts = colorSolids(r.parts.map(p => ({ ...p, ext: 1 })), objs); } catch (e) { if (r.parts.some(p => p.negative)) throw e; }
       }
+      if (objs && objs.length > 1) objects = objs; else if (objs) SS.free(...objs.map(o => o.m));
     }
     else soup = parseSTL(u8);
     const triangles = soup.length / 9;
     if (colorParts) {
       if (!simplified) { say(0.6, 'Alleggerisco il modello'); const l = lighten(colorParts.map(c => c.m), maxTri); l.ms.forEach((x, i) => { colorParts[i].m = x; }); simplified = l.tol; }
+      if (objects && simplified) objects.forEach(o => { const t = o.m.simplify(simplified); SS.free(o.m); o.m = t; });
       m = SS.W.Manifold.union(colorParts.map(c => c.m));
       if (colorParts.length < 2) { SS.free(...colorParts.map(c => c.m)); colorParts = null; }
       else colorParts.forEach(c => { c.hex = colors[c.ext - 1] || null; });
+      if (objects) objects.forEach(o => { o.hex = colors[o.ext - 1] || null; });
     } else {
       ({ m } = manifoldFromSoup(soup));
       if (m.numTri() > maxTri) say(0.5, 'Alleggerisco il modello');
@@ -271,7 +277,7 @@
     }
     soup = null;
     say(0.92, 'Controllo gli sbalzi');
-    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, painted, colors };
+    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, objects, painted, colors };
   }
 
   Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, loadModel });

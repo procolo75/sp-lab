@@ -30,8 +30,8 @@
   // formano zone, e la larghezza di una zona è il diametro del cerchio più grande che ci sta dentro.
   // Non dipende da come è fatta la mesh (triangoli minuscoli, superfici irregolari, modelli semplificati).
   let GRID = new Uint8Array(0), DIST = new Uint16Array(0), COMP = new Int32Array(0);
-  function zones(P, u, strict, flags, bridge, minArea) {
-    const { mesh: { pos, tri }, nrm, area } = P;
+  function zones(P, u, strict, flags, bridge, minArea, island, h) {
+    const { mesh: { pos, tri }, nrm, area, nb } = P;
     const [e1, e2] = SS.basis(u);
     const n = strict.length, X = new Float32Array(n * 6);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -91,13 +91,59 @@
     }
     const carea = new Float64Array(cmax.length);
     for (let i = 0; i < n; i++) { const t = strict[i], c = -(nrm[t * 3] * u[0] + nrm[t * 3 + 1] * u[1] + nrm[t * 3 + 2] * u[2]); carea[comp[centroidCell[i]]] += area[t] * c; }
-    const okC = cmax.map((mx, id) => Math.max(1, 2 * mx / 3 - 1) * cs <= bridge || carea[id] < minArea);
+    // una zona che contiene un punto più basso di tutto quello che ha intorno comincia nel vuoto: non è un ponte, vuole i supporti
+    const forced = new Uint8Array(cmax.length);
+    if (island) for (let i = 0; i < n; i++) { const t = strict[i]; if (island[tri[t * 3]] || island[tri[t * 3 + 1]] || island[tri[t * 3 + 2]]) forced[comp[centroidCell[i]]] = 1; }
+    // ponte o mensola? Lungo il bordo della zona si guarda dove va la superficie accanto: in un ponte (soffitto di un foro,
+    // trave tra due appoggi) scende verso il materiale sotto da tutti e due i lati; in una mensola (palco, coda, orecchio)
+    // da un lato risale: lì sotto c'è il vuoto. Solo i ponti si stampano senza supporti.
+    const inStrict = new Uint8Array(P.T); for (let i = 0; i < n; i++) inStrict[strict[i]] = 1;
+    const upL = new Float64Array(cmax.length), allL = new Float64Array(cmax.length);
+    for (let i = 0; i < n; i++) {
+      const t = strict[i], id = comp[centroidCell[i]];
+      for (let k = 0; k < 3; k++) {
+        const g = nb[t * 3 + k]; if (g < 0 || inStrict[g]) continue;
+        const a = tri[t * 3 + k], b = tri[t * 3 + (k + 1) % 3];
+        let o = tri[g * 3]; if (o === a || o === b) o = tri[g * 3 + 1]; if (o === a || o === b) o = tri[g * 3 + 2];
+        const L = Math.hypot(pos[a * 3] - pos[b * 3], pos[a * 3 + 1] - pos[b * 3 + 1], pos[a * 3 + 2] - pos[b * 3 + 2]);
+        allL[id] += L; if (h[o] > (h[a] + h[b]) / 2) upL[id] += L;
+      }
+    }
+    const isBridge = (id) => allL[id] > 0 && upL[id] < allL[id] * 0.25;
+    const okC = cmax.map((mx, id) => carea[id] < minArea || (!forced[id] && isBridge(id) && Math.max(1, 2 * mx / 3 - 1) * cs <= bridge));
     let bad = 0, tolerated = 0;
     for (let i = 0; i < n; i++) {
       const t = strict[i], id = comp[centroidCell[i]], a = area[t] * -(nrm[t * 3] * u[0] + nrm[t * 3 + 1] * u[1] + nrm[t * 3 + 2] * u[2]);
       if (okC[id]) { flags[t] = 1; tolerated += a; } else { flags[t] = 2; bad += a; }
     }
     return { bad, tolerated };
+  }
+
+  // vertici da cui il pezzo comincia a mezz'aria: più bassi di tutti i vicini (anche come pianoro di vertici alla stessa
+  // altezza), con le facce intorno che guardano in giù, e sopra il primo strato. Una fossetta su una faccia che guarda in su
+  // è più bassa dei vicini ma ha il materiale sotto: non conta.
+  function islands(P, u, h, hBed) {
+    const { mesh: { tri }, nrm, area, T } = P, nv = h.length, eps = 1e-3;
+    const low = new Uint8Array(nv), vn = new Float32Array(nv), par = new Int32Array(nv);
+    for (let i = 0; i < nv; i++) par[i] = i;
+    const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    for (let t = 0; t < T; t++) {
+      const c = (nrm[t * 3] * u[0] + nrm[t * 3 + 1] * u[1] + nrm[t * 3 + 2] * u[2]) * area[t];
+      for (let k = 0; k < 3; k++) {
+        const a = tri[t * 3 + k], b = tri[t * 3 + (k + 1) % 3];
+        vn[a] += c;
+        if (h[b] < h[a] - eps) low[a] = 1; else if (h[a] < h[b] - eps) low[b] = 1; else { const ra = find(a), rb = find(b); if (ra !== rb) par[ra] = rb; }
+      }
+    }
+    const plLow = new Uint8Array(nv), plDown = new Float32Array(nv);
+    for (let i = 0; i < nv; i++) { const r = find(i); if (low[i]) plLow[r] = 1; plDown[r] += vn[i]; }
+    let out = null;
+    for (let i = 0; i < nv; i++) {
+      const r = find(i);
+      if (plLow[r] || h[i] <= hBed || plDown[r] >= 0) continue;
+      (out || (out = new Uint8Array(nv)))[i] = 1;
+    }
+    return out;
   }
 
   // flags per triangolo: 0 normale, 1 sbalzo tollerato, 2 sbalzo che vuole i supporti, 3 sul piatto
@@ -117,8 +163,14 @@
       if (c < -0.999 && top < hmin + 0.05) { flags[t] = 3; contact += area[t]; continue; }
       if (c < lim) { if (top < hmin + layer0) flags[t] = 1; else strict.push(t); }
     }
+    const island = islands(P, u, h, hmin + layer0);
     let bad = 0, tolerated = 0;
-    if (strict.length) ({ bad, tolerated } = zones(P, u, strict, flags, bridge, opts.minArea ?? 2));
+    if (strict.length) ({ bad, tolerated } = zones(P, u, strict, flags, bridge, opts.minArea ?? 2, island, h));
+    // punte che scendono nel vuoto con le pareti meno ripide dell'angolo (coni, gocce): cominciano a mezz'aria lo stesso
+    if (island) for (let t = 0; t < T; t++) {
+      if (flags[t]) continue;
+      if (island[tri[t * 3]] || island[tri[t * 3 + 1]] || island[tri[t * 3 + 2]]) { flags[t] = 2; bad += area[t]; }
+    }
     return { u, bad, tolerated, contact, height: hmax - hmin, flags };
   }
 
