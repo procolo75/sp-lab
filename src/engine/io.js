@@ -353,14 +353,19 @@
       const big = comps.filter(m => m.volume() >= minVol), small = comps.filter(m => m.volume() < minVol);
       keep.push({ ext: c.ext, parts: big }); crumbs.push(...small.map(m => ({ ext: c.ext, m })));
     }
+    // va al pezzo di un altro colore il cui ingombro contiene la briciola (il più piccolo, cioè il più vicino); niente misure
+    // di distanza esatte: con centinaia di briciole costerebbero decine di secondi
+    const targets = keep.flatMap(k => k.parts.map(m => ({ k, b: m.boundingBox() })));
+    const vol = (b) => (b.max[0] - b.min[0]) * (b.max[1] - b.min[1]) * (b.max[2] - b.min[2]);
     for (const cr of crumbs) {
-      let best = null, gap = Infinity;
-      for (const k of keep) for (const m of k.parts) {
-        if (k.ext === cr.ext && keep.some(o => o.ext !== cr.ext)) continue;
-        const g = cr.m.minGap(m, 0.5); if (g < gap) { gap = g; best = k; }
-        if (gap <= 1e-4) break;
+      const cb = cr.m.boundingBox(), c = [0, 1, 2].map(i => (cb.min[i] + cb.max[i]) / 2);
+      let best = null, bv = Infinity;
+      for (const t of targets) {
+        if (t.k.ext === cr.ext) continue;
+        if (![0, 1, 2].every(i => c[i] >= t.b.min[i] - 0.5 && c[i] <= t.b.max[i] + 0.5)) continue;
+        const v = vol(t.b); if (v < bv) { bv = v; best = t.k; }
       }
-      if (best && gap < 0.5) best.parts.push(cr.m); else SS.free(cr.m);   // isolata e minuscola: si butta
+      if (best) best.parts.push(cr.m); else SS.free(cr.m);   // isolata e minuscola: si butta
     }
     return keep.filter(k => k.parts.length).map(k => { const m = Manifold.union(k.parts); SS.free(...k.parts); return { ext: k.ext, m }; });
   }

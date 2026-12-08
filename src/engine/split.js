@@ -151,7 +151,11 @@
     const total = proxy.volume(), minVol = Math.max(opts.minPieceVol ?? 300, total * 0.003);
     const created = new Set();
     // a colori: si alleggeriscono i pezzi pesanti uno per uno (come il modello intero qui sopra)
-    const lighter = (m) => { if (m.numTri() <= 100000 || !m.simplify) return m; const t = m.simplify(0.02); free(m); return t; };
+    const lighter = (m) => {
+      if (!m.simplify) return m;
+      for (const tol of [0.02, 0.05, 0.1, 0.2]) { if (m.numTri() <= 60000) break; const t = m.simplify(tol); free(m); m = t; }
+      return m;
+    };
     const roots = (opts.parts ? rootPieces(base, opts.parts).map(p => lighter(p.m)) : proxy.decompose()).filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
     const root = { pieces: roots, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
     let best = root, beam = [root], evals = 0, stoppedForTime = false;
@@ -169,13 +173,20 @@
             const [sx, sy] = interiorPoint(cs); free(cs);
             const [a, b] = p.m.splitByPlane(pl.n, pl.d);
             const comps = [...a.decompose(), ...b.decompose()]; free(a, b);
-            if (comps.length < 2 || comps.some(c => c.volume() < minVol)) { free(...comps); continue; }
+            // servono almeno due pezzi veri; qualche frammento in più (capita con i pezzi colorati) conta solo come pezzo in più
+            const vols = comps.map(c => c.volume()).sort((x, y) => y - x);
+            if (comps.length < 2 || vols[1] < minVol || vols.slice(2).reduce((a, v) => a + v, 0) > vols[1] * 0.5) { free(...comps); continue; }
             comps.forEach(c => created.add(c));
             const np = comps.map(c => evalPiece(c, opts)); evals++;
             const cut = { n: pl.n, d: pl.d, seed: toWorld(pl.n, pl.d, sx, sy), area };
             const st = { pieces: s.pieces.filter(q => q !== p).concat(np), cuts: s.cuts.concat([cut]) };
-            st.score = stateScore(st.pieces, st.cuts, opts);
+            st.score = stateScore(st.pieces, st.cuts, opts); st.fresh = np;
             children.push(st);
+            // tiene in memoria solo le prove migliori: le altre si liberano subito (i modelli pesanti finirebbero la memoria)
+            if (children.length > beamW * 4) {
+              children.sort((x, y) => x.score - y.score);
+              for (const c of children.splice(beamW * 2)) for (const q of c.fresh) { free(q.m); created.delete(q.m); }
+            }
           }
           progress({ fase: 'ricerca', taglio: depth + 1, di: totalWork, prove: evals, migliore: best.score, frac: Math.min(0.97, Math.max(depth / totalWork, (Date.now() - t0) / limit)) });
         }
