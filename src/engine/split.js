@@ -37,7 +37,12 @@
 
   // pezzi di partenza: i corpi del modello o, se è a colori, i corpi di ogni colore (ext = filamento)
   function rootPieces(base, parts) {
-    if (!parts) return base.decompose().map(m => ({ m, ext: 0, name: '' }));
+    // le briciole sotto mezzo mm³ (resti del modello o dell'alleggerimento) non sono pezzi
+    if (!parts) {
+      const all = base.decompose(), big = all.filter(m => m.volume() > 0.5), keep = big.length ? big : all;
+      free(...all.filter(m => !keep.includes(m)));
+      return keep.map(m => ({ m, ext: 0, name: '' }));
+    }
     return parts.flatMap(p => p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; }).map(m => ({ m, ext: p.ext, name: p.name || '' })));
   }
 

@@ -64,5 +64,88 @@
 
   const fmt = (x, d = 1) => (Math.round(x * 10 ** d) / 10 ** d).toString().replace('.', ',');
 
-  Object.assign(SS, { dot, cross, norm, add, scale, basis, mat4, mulR, transpose, mulRR, rotZ, dirFromAngles, anglesFromDir, toMesh, fromMesh, free, transformMesh, meshBounds, fmt });
+  // Facce piatte pulite: le sezioni di taglio e le zone alleggerite escono a ventagli di triangoli lunghi
+  // e sottilissimi (anche 50 mm), che nello slicer si vedono come triangoloni. Qui: (1) i lati più lunghi di maxLen
+  // si dividono a metà (anche nel triangolo vicino, così il solido resta chiuso); (2) sulle facce piane si girano
+  // le diagonali finché i triangoli sono di Delaunay (belli larghi). La forma non cambia: i punti nuovi stanno sui
+  // lati e i giri si fanno solo tra triangoli nello stesso piano.
+  function tidyMesh(mesh, maxLen = 3, planeTol = 2e-3) {
+    const P = Array.from(mesh.pos), T = Array.from(mesh.tri), E = new Map();
+    const K = 2 ** 26, key = (a, b) => (a < b ? a * K + b : b * K + a);
+    const addE = (a, b, t) => { const k = key(a, b), v = E.get(k); if (v) v.push(t); else E.set(k, [t]); };
+    const delE = (a, b, t) => { const k = key(a, b), v = E.get(k); if (!v) return; const i = v.indexOf(t); if (i >= 0) v.splice(i, 1); if (!v.length) E.delete(k); };
+    const other = (a, b, t) => { const v = E.get(key(a, b)); if (!v || v.length !== 2) return -1; return v[0] === t ? v[1] : v[0]; };
+    const setT = (t, a, b, c) => { T[3 * t] = a; T[3 * t + 1] = b; T[3 * t + 2] = c; addE(a, b, t); addE(b, c, t); addE(c, a, t); };
+    const clrT = (t) => { const a = T[3 * t], b = T[3 * t + 1], c = T[3 * t + 2]; delE(a, b, t); delE(b, c, t); delE(c, a, t); };
+    for (let t = 0; t < T.length / 3; t++) { addE(T[3 * t], T[3 * t + 1], t); addE(T[3 * t + 1], T[3 * t + 2], t); addE(T[3 * t + 2], T[3 * t], t); }
+    const d2 = (a, b) => { const x = P[3 * a] - P[3 * b], y = P[3 * a + 1] - P[3 * b + 1], z = P[3 * a + 2] - P[3 * b + 2]; return x * x + y * y + z * z; };
+    const nrm = (a, b, c) => { const ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2], vx = P[3 * c] - P[3 * a], vy = P[3 * c + 1] - P[3 * a + 1], vz = P[3 * c + 2] - P[3 * a + 2]; return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; };
+    const vtx = (t, i) => T[3 * t + ((i % 3) + 3) % 3];
+
+    // diagonali di Delaunay sulle facce piane
+    const ang = (p, a, b) => { // angolo in p del triangolo p,a,b
+      const ux = P[3 * a] - P[3 * p], uy = P[3 * a + 1] - P[3 * p + 1], uz = P[3 * a + 2] - P[3 * p + 2], vx = P[3 * b] - P[3 * p], vy = P[3 * b + 1] - P[3 * p + 1], vz = P[3 * b + 2] - P[3 * p + 2];
+      const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+      return Math.atan2(Math.hypot(cx, cy, cz), ux * vx + uy * vy + uz * vz);
+    };
+    function flip() {
+      const edges = [...E.keys()];
+      let guard = 0;
+      while (edges.length && guard++ < 1e7) {
+        const k = edges.pop(), v = E.get(k);
+        if (!v || v.length !== 2) continue;
+        const [t, u] = v;
+        // lato a->b in t, b->a in u
+        let i = 0; while (i < 3 && key(vtx(t, i), vtx(t, i + 1)) !== k) i++;
+        const a = vtx(t, i), b = vtx(t, i + 1), c = vtx(t, i + 2);
+        let j = 0; while (j < 3 && !(vtx(u, j) === b && vtx(u, j + 1) === a)) j++;
+        if (j === 3) continue;
+        const d = vtx(u, j + 2);
+        if (c === d || E.has(key(c, d))) continue;
+        const n1 = nrm(a, b, c), n2 = nrm(b, a, d), m1 = nrm(c, a, d), m2 = nrm(c, d, b);
+        const n = [n1[0] + n2[0], n1[1] + n2[1], n1[2] + n2[2]], ln = Math.hypot(...n);
+        if (ln < 1e-12) continue;
+        // stesso piano: altezza del tetraedro a,b,c,d sulla sua faccia più grande (stabile anche coi triangoli sottili)
+        const vol6 = Math.abs(n1[0] * (P[3 * d] - P[3 * a]) + n1[1] * (P[3 * d + 1] - P[3 * a + 1]) + n1[2] * (P[3 * d + 2] - P[3 * a + 2]));
+        const big = Math.max(Math.hypot(...n1), Math.hypot(...n2), Math.hypot(...m1), Math.hypot(...m2));
+        if (vol6 > planeTol * big) continue;
+        // i due nuovi triangoli devono restare dritti
+        const eps = 1e-9 * ln;
+        if (m1[0] * n[0] + m1[1] * n[1] + m1[2] * n[2] <= eps || m2[0] * n[0] + m2[1] * n[1] + m2[2] * n[2] <= eps) continue;
+        if (ang(c, a, b) + ang(d, b, a) <= Math.PI + 1e-9) continue;
+        clrT(t); clrT(u); setT(t, c, a, d); setT(u, c, d, b);
+        edges.push(key(a, c), key(c, b), key(b, d), key(d, a));
+      }
+    }
+
+    // lati lunghi divisi a metà (anche nel triangolo vicino)
+    function split() {
+      const L2 = maxLen * maxLen;
+      const stack = []; for (let t = 0; t < T.length / 3; t++) stack.push(t);
+      let guard = 0;
+      while (stack.length && guard++ < 4e6) {
+        const t = stack.pop();
+        let i = -1, best = L2;
+        for (let k = 0; k < 3; k++) { const l = d2(vtx(t, k), vtx(t, k + 1)); if (l > best) { best = l; i = k; } }
+        if (i < 0) continue;
+        const a = vtx(t, i), b = vtx(t, i + 1), c = vtx(t, i + 2), u = other(a, b, t);
+        if (u < 0) continue;
+        let j = 0; while (j < 3 && !(vtx(u, j) === b && vtx(u, j + 1) === a)) j++;
+        if (j === 3) continue;
+        const d = vtx(u, j + 2), m = P.length / 3;
+        P.push((P[3 * a] + P[3 * b]) / 2, (P[3 * a + 1] + P[3 * b + 1]) / 2, (P[3 * a + 2] + P[3 * b + 2]) / 2);
+        const t2 = T.length / 3, u2 = t2 + 1;
+        clrT(t); clrT(u);
+        setT(t, a, m, c); setT(t2, m, b, c); setT(u, b, m, d); setT(u2, m, a, d);
+        stack.push(t, t2, u, u2);
+      }
+    }
+
+    // prima Delaunay (i ventagli diventano triangoli larghi), poi i lati lunghi divisi, poi di nuovo Delaunay
+    flip(); split(); flip();
+
+    return { pos: Float32Array.from(P), tri: Uint32Array.from(T) };
+  }
+
+  Object.assign(SS, { tidyMesh, dot, cross, norm, add, scale, basis, mat4, mulR, transpose, mulRR, rotZ, dirFromAngles, anglesFromDir, toMesh, fromMesh, free, transformMesh, meshBounds, fmt });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

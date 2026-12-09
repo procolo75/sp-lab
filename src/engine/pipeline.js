@@ -16,7 +16,8 @@
     pieces.sort((a, b) => (colored ? a.ext - b.ext : 0) || (b.m.volume() - a.m.volume()));
     const out = pieces.map((p, i) => {
       say(0.3 + 0.6 * i / pieces.length, `Giro i pezzi per la stampa (${i + 1} di ${pieces.length})`);
-      const mesh = SS.toMesh(p.m), P = SS.prep(mesh);
+      // facce di taglio e zone alleggerite senza ventagli di triangoloni
+      const mesh = SS.tidyMesh(SS.toMesh(p.m)), P = SS.prep(mesh);
       const best = SS.bestOrientation(p.m, P, ov);
       const pm = SS.orientForPrint(mesh, best.u, bed);
       let nm = `Pezzo ${i + 1}`;
