@@ -35,15 +35,38 @@
     return best ? [best] : [];
   }
 
+  // corpi che si toccano o stanno a meno di gap mm (snodi stampati già montati: maglie, cerniere, mani nella palla)
+  // restano un pezzo solo: separati non si rimontano. Ritorna [{ m, n: quanti corpi }]; i manifold passati sono consumati.
+  const JOINT_GAP = 0.6;
+  function groupBodies(ms, gap = JOINT_GAP) {
+    if (ms.length < 2) return ms.map(m => ({ m, n: 1 }));
+    const bb = ms.map(m => m.boundingBox()), par = ms.map((_, i) => i);
+    const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+      const a = bb[i], b = bb[j];
+      if ([0, 1, 2].some(k => a.min[k] > b.max[k] + gap || b.min[k] > a.max[k] + gap)) continue;
+      if (find(i) !== find(j) && ms[i].minGap(ms[j], gap) < gap) par[find(j)] = find(i);
+    }
+    const groups = new Map();
+    ms.forEach((m, i) => { const r = find(i); (groups.get(r) || groups.set(r, []).get(r)).push(m); });
+    return [...groups.values()].map(g => {
+      if (g.length === 1) return { m: g[0], n: 1 };
+      const m = SS.W.Manifold.compose(g); free(...g);
+      return { m, n: g.length };
+    });
+  }
+  // gruppo di corpi (snodato): si stampa come nel file, senza girarlo e senza tagli automatici
+  const isGroup = (p) => (p.n || 1) > 1;
+
   // pezzi di partenza: i corpi del modello o, se è a colori, i corpi di ogni colore (ext = filamento)
   function rootPieces(base, parts) {
     // le briciole sotto mezzo mm³ (resti del modello o dell'alleggerimento) non sono pezzi
     if (!parts) {
       const all = base.decompose(), big = all.filter(m => m.volume() > 0.5), keep = big.length ? big : all;
       free(...all.filter(m => !keep.includes(m)));
-      return keep.map(m => ({ m, ext: 0, name: '' }));
+      return groupBodies(keep).map(g => ({ m: g.m, n: g.n, ext: 0, name: '' }));
     }
-    return parts.flatMap(p => p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; }).map(m => ({ m, ext: p.ext, name: p.name || '' })));
+    return parts.flatMap(p => groupBodies(p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; })).map(g => ({ m: g.m, n: g.n, ext: p.ext, name: p.name || '' })));
   }
 
   // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
@@ -68,10 +91,12 @@
         const [a, b] = m.splitByPlane(cut.n, cut.d);
         const comps = [...a.decompose(), ...b.decompose()];
         free(a, b); if (m !== P.m) free(m);
-        const keep = comps.filter(c => { const ok = c.volume() > minVol; if (!ok) free(c); return ok; });
-        if (keep.length < 2) { free(...keep); continue; }
+        const keep0 = comps.filter(c => { const ok = c.volume() > minVol; if (!ok) free(c); return ok; });
+        if (keep0.length < 2) { free(...keep0); continue; }
+        // un taglio a mano su un pezzo snodato: le maglie che restano insieme restano un gruppo
+        const keep = isGroup(P) ? groupBodies(keep0) : keep0.map(m => ({ m, n: 1 }));
         free(P.m);
-        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c, ext: P.ext, name: P.name })));
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c.m, n: c.n, ext: P.ext, name: P.name })));
         joint.pieces++;
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
@@ -82,9 +107,14 @@
   }
 
   // ---------------- ricerca automatica ----------------
-  function evalPiece(m, opts) {
+  // orientamento di stampa: il migliore, ma i gruppi snodati restano come nel file (i giochi degli snodi sono pensati in Z)
+  function orientPiece(m, P, opts, n) {
+    if ((n || 1) <= 1) return SS.bestOrientation(m, P, opts);
+    const r = SS.analyze(P, [0, 0, 1], opts); r.cost = SS.cost(r, opts); return r;
+  }
+  function evalPiece(m, opts, n = 1) {
     const mesh = SS.toMesh(m), P = SS.prep(mesh);
-    return { m, P, best: SS.bestOrientation(m, P, opts), vol: m.volume() };
+    return { m, n, P, best: orientPiece(m, P, opts, n), vol: m.volume() };
   }
   function stateScore(pieces, cuts, opts) {
     let s = 0;
@@ -161,7 +191,8 @@
       for (const tol of [0.02, 0.05, 0.1, 0.2]) { if (m.numTri() <= 60000) break; const t = m.simplify(tol); free(m); m = t; }
       return m;
     };
-    const roots = (opts.parts ? rootPieces(base, opts.parts).map(p => lighter(p.m)) : proxy.decompose()).filter(m => { const ok = m.volume() > 1; if (!ok) free(m); return ok; }).map(m => { created.add(m); return evalPiece(m, opts); });
+    const roots = (opts.parts ? rootPieces(base, opts.parts).map(p => ({ m: lighter(p.m), n: p.n })) : groupBodies(proxy.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; })))
+      .filter(p => { const ok = p.m.volume() > 1; if (!ok) free(p.m); return ok; }).map(p => { created.add(p.m); return evalPiece(p.m, opts, p.n); });
     const root = { pieces: roots, cuts: [] }; root.score = stateScore(root.pieces, root.cuts, opts);
     let best = root, beam = [root], evals = 0, stoppedForTime = false;
     const totalWork = maxCuts;
@@ -169,7 +200,7 @@
     for (let depth = 0; depth < maxCuts; depth++) {
       const children = [];
       for (const s of beam) {
-        const worst = s.pieces.filter(p => p.best.bad > tolBad).sort((a, b) => b.best.bad - a.best.bad).slice(0, 2);
+        const worst = s.pieces.filter(p => !isGroup(p) && p.best.bad > tolBad).sort((a, b) => b.best.bad - a.best.bad).slice(0, 2);
         for (const p of worst) {
           for (const pl of candidatePlanes(p, opts)) {
             if (Date.now() - t0 > limit) { stoppedForTime = true; break; }
@@ -207,12 +238,14 @@
       const alive = new Set();
       for (const s of beam.concat([best])) for (const p of s.pieces) alive.add(p.m);
       for (const m of created) if (!alive.has(m)) { free(m); created.delete(m); }
-      if (stoppedForTime || !beam.some(s => s.pieces.some(p => p.best.bad > tolBad))) break;
+      if (stoppedForTime || !beam.some(s => s.pieces.some(p => !isGroup(p) && p.best.bad > tolBad))) break;
     }
     const result = {
       cuts: best.cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })),
       score: best.score, pieces: best.pieces.length,
-      bad: best.pieces.reduce((s, p) => s + p.best.bad, 0), rootBad: root.pieces.reduce((s, p) => s + p.best.bad, 0),
+      // lo sbalzo dei pezzi snodati non conta: si stampano come li ha pensati chi li ha disegnati
+      bad: best.pieces.reduce((s, p) => s + (isGroup(p) ? 0 : p.best.bad), 0), rootBad: root.pieces.reduce((s, p) => s + (isGroup(p) ? 0 : p.best.bad), 0),
+      groups: root.pieces.filter(isGroup).length,
       evals, stoppedForTime, ms: Date.now() - t0,
     };
     for (const m of created) free(m);
@@ -258,5 +291,5 @@
     return { n, d: dot(n, pin), seed: pin, area: best.area };
   }
 
-  Object.assign(SS, { cutAt, extent, meshExtent, targets, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
+  Object.assign(SS, { cutAt, extent, meshExtent, targets, groupBodies, isGroup, orientPiece, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

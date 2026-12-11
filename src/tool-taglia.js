@@ -12,14 +12,18 @@
       ['bambu-a1', 'Bambu Lab A1', 256, 256, 256], ['bambu-a1-mini', 'Bambu Lab A1 mini', 180, 180, 180], ['bambu-p1s', 'Bambu Lab P1S / X1C', 256, 256, 256],
       ['prusa-mk4', 'Prusa MK4', 250, 210, 220], ['prusa-mini', 'Prusa MINI', 180, 180, 180], ['ender3-v3', 'Creality Ender 3 V3', 220, 220, 250], ['custom', 'Personalizzata', 0, 0, 0],
     ];
-    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150', byObject: false };
+    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150', divide: 'colore' };
     const KEY = 'splab.taglia.v1';
     let S = { ...DEF };
     try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('senzaSupporti.v1') || '{}')); } catch (e) {}
+    if (!S.divide) S.divide = S.byObject ? 'parti' : 'colore'; delete S.byObject;
+    // modi di dividere che il modello aperto permette: per colore se è a colori, per parti se ha più oggetti o più corpi
+    const canDivide = (d) => !model || d === 'geometria' || (d === 'colore' ? !!model.stats.colors : !!(model.stats.objects || model.stats.bodies > 1));
+    const divide = () => canDivide(S.divide) ? S.divide : ['colore', 'parti', 'geometria'].find(canDivide);
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
     const overhang = () => ({ angle: S.angle, bridge: S.bridge });
-    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1, byObject: S.byObject });
-    const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3, byObject: S.byObject });
+    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1, divide: divide() });
+    const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3, divide: divide() });
 
     // ================= STATO =================
     let model = null, cuts = [], result = null, selCut = -1, selPiece = -1, view = 'model', explode = 0.25, showPlanes = true;
@@ -61,12 +65,18 @@
     R.pinGap = ui.num({ label: 'Gioco del foro', unit: 'mm', min: 0, max: 1, step: 0.05, value: S.pinGap, on: (v, soft) => !soft && setS('pinGap', v) });
     R.pinPrint = ui.bool({ label: 'Stampa anche i perni', value: S.pinPrint, on: (v) => setS('pinPrint', v) });
     s2.rows.append(R.pinsOn, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
-    R.byObject = ui.bool({ label: 'Dividi per oggetti', value: S.byObject, help: 'Ogni oggetto del file (per esempio cappello, sciarpa, corpo) diventa un pezzo a sé; poi i tagli contro i supporti lavorano su ognuno. Dove due oggetti si sovrappongono vince il più piccolo.', on: (v) => setS('byObject', v) });
+    const DIVIDE_HELP = {
+      colore: 'Un pezzo per ogni colore, ognuno sul suo piatto. Anche i colori dipinti a pennello, se ogni corpo è di un colore solo.',
+      parti: 'Ogni oggetto del file (cappello, sciarpa, corpo…) è un pezzo a sé; se il file ha un oggetto solo, i suoi corpi separati. Dove due oggetti si sovrappongono vince il più piccolo.',
+      geometria: 'Conta solo la forma: colori e oggetti ignorati, i tagli servono solo a stampare senza supporti.',
+    };
+    R.divide = ui.seg({ label: 'Dividi', value: S.divide, options: [['colore', 'per colore'], ['parti', 'per parti'], ['geometria', 'per geometria']], help: DIVIDE_HELP[S.divide], on: (v) => { setS('divide', v); } });
+    const divNote = document.createElement('p'); divNote.className = 'note'; divNote.textContent = 'I corpi che si toccano o sono a meno di 0,6 mm (snodi stampati già montati) restano sempre insieme: non li taglio e non li giro.';
     R.pref = ui.select({ label: 'Preferisci', value: S.pref, options: [['400', 'meno pezzi'], ['150', 'via di mezzo'], ['40', 'meno sbalzi']], on: (v) => setS('pref', v, false) });
     const btns = document.createElement('div'); btns.className = 'btnrow';
     btns.innerHTML = '<button class="btn primary" type="button" data-cmd="cutPropose">Proponi i tagli</button><button class="btn" type="button" data-cmd="cutAdd">+ Taglio a mano</button><button class="btn" type="button" data-cmd="cutClick" id="cutClickBtn">✂ Taglio con un clic</button>';
     const cutsBox = document.createElement('div'); cutsBox.id = 'cuts';
-    s3.rows.append(R.byObject, R.pref, btns, cutsBox);
+    s3.rows.append(R.divide, divNote, R.pref, btns, cutsBox);
     const resBox = document.createElement('div'); resBox.className = 'note'; resBox.textContent = 'Apri un modello per vedere i pezzi.';
     const exBtns = document.createElement('div'); exBtns.className = 'btnrow';
     exBtns.innerHTML = '<button class="btn primary" type="button" data-cmd="export3mf">Esporta 3MF</button>';
@@ -74,7 +84,9 @@
     s4.rows.append(resBox, exBtns, exHelp);
     function showSettings() {
       for (const k of ['bedW', 'bedD', 'bedH', 'angle', 'bridge', 'pinDiam', 'pinLen', 'pinGap']) R[k].set(S[k]);
-      R.printer.set(S.printer); R.byObject.set(S.byObject); R.byObject.hidden = !(model && model.stats.objects); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
+      R.printer.set(S.printer);
+      const dv = divide(); R.divide.set(dv); R.divide.querySelectorAll('.seg button').forEach(b => { b.hidden = !canDivide(b.dataset.v); });
+      R.divide.hidden = !model; R.divide.querySelector('.help').textContent = DIVIDE_HELP[dv]; divNote.hidden = !(model && model.stats.groups && model.stats.groups.length); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
       R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
       for (const k of ['pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
     }
@@ -277,7 +289,9 @@
         pane.querySelector('#cutStats').innerHTML = `<b>${dim}</b> mm · ${fmt(s.volume / 1000, 1)} cm³ · ${s.triangles.toLocaleString('it-IT')} triangoli${s.bodies > 1 ? ` · ${s.bodies} corpi` : ''}<br>`
           + (s.objects ? `${s.objects.length} oggetti: ${s.objects.map(o => esc(o.name || 'senza nome')).join(', ')}<br>` : '')
           + (s.colors ? `A colori: ${s.colors.map(c => `<span class="sw" style="background:${c.hex || '#999'}"></span>${c.ext}`).join(' ')} · ogni pezzo esce di un colore solo, un piatto per colore<br>` : '')
-          + (s.painted ? `<span class="bad">Colori dipinti a pennello: dividerli per colore non si può fare. Il modello si taglia come un colore solo; per i colori stampalo intero con più filamenti.</span><br>` : '')
+          + (s.painted === 'corpi' ? `Colori dipinti a pennello: ogni corpo ha il suo colore, li divido a corpi interi${s.paintMixed > 0.02 ? ` (qualche faccia di un altro colore, per esempio dove un corpo appoggia sull'altro, prende il colore del suo corpo)` : ''}<br>` : '')
+          + (s.painted === true ? `<span class="bad">Colori dipinti a pennello sopra un corpo unico: dividerli per colore non si può fare. Il modello si taglia come un colore solo; per i colori stampalo intero con più filamenti.</span><br>` : '')
+          + (s.groups && s.groups.length ? `Snodato: ${s.groups.length === 1 ? `${s.groups[0]} corpi stampati già montati restano un pezzo solo` : `${s.groups.length} gruppi di corpi stampati già montati (${s.groups.join(', ')} corpi) restano interi`}, come nel file<br>` : '')
           + (s.simplified ? `<b>Alleggerito</b> da ${s.triangles.toLocaleString('it-IT')} a ${s.finalTriangles.toLocaleString('it-IT')} triangoli (scarto massimo ${fmt(s.simplified, 2)} mm, in stampa non si vede)<br>` : '')
           + `Sbalzo da sostenere: <b class="${s.badAsIs > 1 ? 'bad' : ''}">${fmt(s.badAsIs / 100, 1)} cm²</b> così com'è, <b class="${s.badBest > 1 ? 'bad' : ''}">${fmt(s.badBest / 100, 1)} cm²</b> girato nel modo migliore`;
         view = 'model'; renderBar();
@@ -300,7 +314,7 @@
         cuts = r.cuts; selCut = cuts.length ? 0 : -1;
         const i = r.info;
         busy = searching = false;
-        if (!cuts.length) V.setStatus(i.rootBad <= 1 ? 'Non serve tagliare: basta girarlo (vista Piatti).' : 'Non ho trovato tagli che aiutano: prova ad aggiungerne uno a mano.', i.rootBad <= 1 ? 'ok' : 'err');
+        if (!cuts.length) V.setStatus(i.rootBad <= 1 ? (i.groups ? 'Non serve tagliare: le parti snodate si stampano come nel file, le altre basta girarle (vista Piatti).' : 'Non serve tagliare: basta girarlo (vista Piatti).') : 'Non ho trovato tagli che aiutano: prova ad aggiungerne uno a mano.', i.rootBad <= 1 ? 'ok' : 'err');
         else V.setStatus(`${cuts.length} ${cuts.length === 1 ? 'taglio' : 'tagli'} in ${fmt(i.ms / 1000, 1)} s${i.stoppedForTime ? ' (tempo scaduto)' : ''}. Ricalcolo i pezzi…`, 'busy');
         renderCuts(); render3D(false);
         await runProcess();
@@ -425,7 +439,7 @@
         result = await V.call('process', { cuts: cuts.map(c => ({ n: c.n, d: c.d, seed: c.seed })), opts: procOpts() }, (p) => { if (p.testo) V.setStatus(p.testo + '…', 'busy'); if (p.frac != null) V.setProgress(p.frac); });
         if (selPiece >= result.pieces.length) selPiece = -1;
         renderResult(); renderCuts(); if (!dragging) render3D(false);
-        const bad = result.pieces.reduce((s, p) => s + p.bad, 0);
+        const bad = result.pieces.reduce((s, p) => s + (p.bodies > 1 ? 0 : p.bad), 0);
         V.setStatus(bad > 1 ? `Restano ${fmt(bad / 100, 1)} cm² di sbalzo da sostenere: aggiungi o sposta un taglio.` : `${result.pieces.length} ${result.pieces.length === 1 ? 'pezzo' : 'pezzi'} su ${result.nPlates} ${result.nPlates === 1 ? 'piatto' : 'piatti'}, tutti senza supporti.`, bad > 1 ? 'err' : 'ok');
         V.setInfo(`${esc(model.name)} · ${result.pieces.length} pezzi · ${result.nPlates} ${result.nPlates === 1 ? 'piatto' : 'piatti'}`);
       } catch (e) { console.error(e); V.setStatus(e.message || String(e), 'err'); }
@@ -436,7 +450,7 @@
       const r = result;
       const pinsBy = new Map(); for (const j of r.joints) for (const p of j.pins) pinsBy.set(p.length, (pinsBy.get(p.length) || 0) + 1);
       const plateOf = new Map(r.items.filter(it => !it.pin).map(it => [it.piece, it.plate]));
-      const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${pieceColor(i)}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 ? 'bad' : ''}">${p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
+      const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${pieceColor(i)}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 && p.bodies < 2 ? 'bad' : ''}">${p.bodies > 1 ? 'snodato, come nel file' : p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
       const pins = [...pinsBy].map(([l, n]) => `${n} esagonali ${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
       resBox.className = '';
       resBox.innerHTML = `<table class="pieces">${rows}</table>`

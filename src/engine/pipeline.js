@@ -18,11 +18,11 @@
       say(0.3 + 0.6 * i / pieces.length, `Giro i pezzi per la stampa (${i + 1} di ${pieces.length})`);
       // facce di taglio e zone alleggerite senza ventagli di triangoloni
       const mesh = SS.tidyMesh(SS.toMesh(p.m)), P = SS.prep(mesh);
-      const best = SS.bestOrientation(p.m, P, ov);
+      const best = SS.orientPiece(p.m, P, ov, p.n);
       const pm = SS.orientForPrint(mesh, best.u, bed);
       let nm = `Pezzo ${i + 1}`;
       if (p.name) { const k = (nameSeen.get(p.name) || 0) + 1; nameSeen.set(p.name, k); nm = nameCount.get(p.name) > 1 ? `${p.name} ${k}` : p.name; }
-      const r = { name: nm + (colored ? ` (colore ${p.ext})` : ''), ext: p.ext || 1, hex: hexOf.get(p.ext) || null, mesh, flags: best.flags, bad: best.bad, tolerated: best.tolerated, contact: best.contact, u: best.u, vol: p.m.volume(), pm };
+      const r = { name: nm + (colored ? ` (colore ${p.ext})` : ''), ext: p.ext || 1, bodies: p.n || 1, hex: hexOf.get(p.ext) || null, mesh, flags: best.flags, bad: best.bad, tolerated: best.tolerated, contact: best.contact, u: best.u, vol: p.m.volume(), pm };
       SS.free(p.m);
       return r;
     });
@@ -56,7 +56,10 @@
       return names.length ? names.join(', ') : 'Perni';
     });
     const warnings = [];
-    out.forEach(p => { if (p.bad > (opts.tolBad ?? 1)) warnings.push(`${p.name}: restano ${SS.fmt(p.bad, 0)} mm² di sbalzo che vogliono i supporti`); });
+    out.forEach(p => {
+      if (p.bodies > 1) warnings.push(`${p.name}: ${p.bodies} corpi snodati (stampati già montati), restano insieme e si stampano come nel file`);
+      else if (p.bad > (opts.tolBad ?? 1)) warnings.push(`${p.name}: restano ${SS.fmt(p.bad, 0)} mm² di sbalzo che vogliono i supporti`);
+    });
     items.forEach(it => { if (it.oversize) warnings.push(`${it.name}: non entra nel piatto (${SS.fmt(it.w, 0)} × ${SS.fmt(it.d, 0)} mm)`); });
     out.forEach(p => { if (p.pm.h > bed.h) warnings.push(`${p.name}: è più alto della stampante (${SS.fmt(p.pm.h, 0)} mm)`); });
     if (colored) {

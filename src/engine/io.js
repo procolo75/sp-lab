@@ -73,8 +73,13 @@
       if (/<mesh\b/.test(body)) {
         const v = [], t = []; let k;
         const reV = /<vertex\b([^>]*?)\/?>/g; while ((k = reV.exec(body))) { const va = attrs(k[1]); v.push(+va.x, +va.y, +va.z); }
-        const reT = /<triangle\b([^>]*?)\/?>/g; while ((k = reT.exec(body))) { const ta = attrs(k[1]); t.push(+ta.v1, +ta.v2, +ta.v3); }
-        o.mesh = { v, t };
+        const paint = new Map();   // colori dipinti a pennello: indice del triangolo -> codice
+        const reT = /<triangle\b([^>]*?)\/?>/g; while ((k = reT.exec(body))) {
+          const ta = attrs(k[1]), pc = ta.paint_color || ta['slic3rpe:mmu_segmentation'];
+          if (pc) paint.set(t.length / 3, pc);
+          t.push(+ta.v1, +ta.v2, +ta.v3);
+        }
+        o.mesh = { v, t, paint: paint.size ? paint : null };
       }
       o.components = [];
       const reC = /<component\b([^>]*?)\/?>/g; let c;
@@ -114,10 +119,74 @@
     return { cfg, colors };
   }
 
+  // codice di pittura di un triangolo (Bambu Studio / PrusaSlicer / Orca): albero di suddivisioni scritto in esadecimale
+  // al contrario; ogni foglia ha uno stato (0 = colore dell'oggetto, n = filamento n). Ritorna { stato: quota dell'area }.
+  function paintShares(code) {
+    const bits = [];
+    for (let i = code.length - 1; i >= 0; i--) { const v = parseInt(code[i], 16); if (!(v >= 0)) continue; for (let b = 0; b < 4; b++) bits.push((v >> b) & 1); }
+    let p = 0; const out = {};
+    const rd = (n) => { let v = 0; for (let k = 0; k < n; k++) v |= (bits[p++] || 0) << k; return v; };
+    const rec = (w, depth) => {
+      if (p >= bits.length || depth > 12) return;
+      const split = rd(2);
+      if (split) { rd(2); for (let c = 0; c <= split; c++) rec(w / (split + 1), depth + 1); }
+      else { let st = rd(2); if (st === 3) st = 3 + rd(4); out[st] = (out[st] || 0) + w; }
+    };
+    rec(1, 0);
+    return out;
+  }
+
+  // parte dipinta a pennello -> una parte per colore, ma solo a corpi interi: ogni corpo (guscio chiuso) prende il colore
+  // che copre quasi tutta la sua superficie. Se un corpo è dipinto di più colori (una sciarpa dipinta su un corpo unico)
+  // non si divide: si tornerebbe ai gusci senza incastri, bocciati. Ritorna null se non si può.
+  function splitPaintedPart(part) {
+    const soup = part.soup, nT = soup.length / 9, paint = part.paint;
+    let size = 0; for (let i = 0; i < soup.length; i++) size = Math.max(size, Math.abs(soup[i]));
+    const q = 1 / Math.max(1e-4, size * 1e-7), ids = new Map(), vid = new Int32Array(nT * 3);
+    for (let i = 0; i < nT * 3; i++) {
+      const key = Math.round(soup[i * 3] * q) + ',' + Math.round(soup[i * 3 + 1] * q) + ',' + Math.round(soup[i * 3 + 2] * q);
+      let id = ids.get(key); if (id === undefined) { id = ids.size; ids.set(key, id); } vid[i] = id;
+    }
+    const par = new Int32Array(ids.size).map((_, i) => i);
+    const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    for (let t = 0; t < nT; t++) { const a = find(vid[t * 3]); par[find(vid[t * 3 + 1])] = a; par[find(vid[t * 3 + 2])] = a; }
+    const shells = new Map();   // radice -> { area, per colore, triangoli }
+    let total = 0;
+    for (let t = 0; t < nT; t++) {
+      const o = t * 9, ux = soup[o + 3] - soup[o], uy = soup[o + 4] - soup[o + 1], uz = soup[o + 5] - soup[o + 2];
+      const vx = soup[o + 6] - soup[o], vy = soup[o + 7] - soup[o + 1], vz = soup[o + 8] - soup[o + 2];
+      const area = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+      const r = find(vid[t * 3]); let sh = shells.get(r);
+      if (!sh) { sh = { area: 0, by: new Map(), tris: [] }; shells.set(r, sh); }
+      sh.area += area; sh.tris.push(t); total += area;
+      const code = paint.get(t), shares = code ? paintShares(code) : { 0: 1 };
+      for (const k in shares) { const ext = +k || part.ext; sh.by.set(ext, (sh.by.get(ext) || 0) + area * shares[k]); }
+    }
+    // la faccia nascosta dove un corpo appoggia su un altro resta spesso del colore di base (il gancio sulla palla):
+    // basta che il colore prevalente copra il 60% del corpo; il resto si segnala (mixed)
+    const byExt = new Map(); let mixed = 0;
+    for (const sh of shells.values()) {
+      const [ext, a] = [...sh.by].sort((x, y) => y[1] - x[1])[0];
+      if (sh.area > total * 0.002) {
+        if (a < sh.area * 0.6) return null;   // corpo dipinto di più colori
+        mixed += sh.area - a;
+      }
+      (byExt.get(ext) || byExt.set(ext, []).get(ext)).push(sh);
+    }
+    if (byExt.size < 2) return null;
+    const res = [...byExt].map(([ext, shs]) => {
+      const n = shs.reduce((s, sh) => s + sh.tris.length, 0), f = new Float32Array(n * 9); let w = 0;
+      for (const sh of shs) for (const t of sh.tris) { f.set(soup.subarray(t * 9, t * 9 + 9), w); w += 9; }
+      return { ...part, paint: null, ext, soup: f, name: part.name };
+    });
+    res.mixed = mixed / total;
+    return res;
+  }
+
   function parse3MF(files) {
     const dec = new TextDecoder();
     const parsed = new Map();
-    let painted = false;
+    let painted = false, paintMixed = 0;
     const get = (path) => {
       if (!parsed.has(path)) {
         const f = files.get(path); let txt = f ? dec.decode(f) : null;
@@ -135,7 +204,8 @@
       const f = get(path); const o = f && f.objects.get(id);
       if (!o || depth > 8 || o.type === 'support' || o.type === 'solidsupport' || o.type === 'other') return;
       if (o.mesh) {
-        const { v, t } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
+        const { v, t, paint } = o.mesh, dst = part.subtype === 'normal_part' ? out : null;
+        if (paint) { part.paint = part.paint || new Map(); const t0 = part.soup.length / 9; for (const [i, c] of paint) part.paint.set(t0 + i, c); }
         for (let i = 0; i < t.length; i += 3) for (let k = 0; k < 3; k++) {
           const j = t[i + k] * 3, x = v[j], y = v[j + 1], z = v[j + 2];
           const X = x * T[0] + y * T[3] + z * T[6] + T[9], Y = x * T[1] + y * T[4] + z * T[7] + T[10], Z = x * T[2] + y * T[5] + z * T[8] + T[11];
@@ -161,8 +231,19 @@
     const s = rootM.unit, soup = Float32Array.from(out);
     if (s !== 1) for (let i = 0; i < soup.length; i++) soup[i] *= s;
     const keep = parts.filter(p => p.soup.length && p.subtype !== 'modifier_part' && p.subtype !== 'support_blocker' && p.subtype !== 'support_enforcer')
-      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; return { ext: p.ext || 1, negative: p.subtype === 'negative_part', name: p.name, soup: f }; });
-    return { soup, names, parts: keep, colors, painted };
+      .map(p => { const f = Float32Array.from(p.soup); if (s !== 1) for (let i = 0; i < f.length; i++) f[i] *= s; return { ext: p.ext || 1, negative: p.subtype === 'negative_part', name: p.name, soup: f, paint: p.paint || null }; });
+    // dipinti a pennello: si dividono solo se ogni corpo è di un colore solo (painted: 'corpi'); se no restano di un colore
+    const nParts = keep.length;
+    if (painted) {
+      const split = keep.map(p => (p.paint && !p.negative ? splitPaintedPart(p) : null));
+      if (split.some(x => x) && keep.every((p, i) => split[i] || !p.paint || p.negative)) {
+        const out2 = []; keep.forEach((p, i) => { if (split[i]) out2.push(...split[i]); else out2.push(p); });
+        keep.length = 0; keep.push(...out2); painted = 'corpi';
+        paintMixed = Math.max(0, ...split.filter(x => x).map(x => x.mixed));
+      }
+    }
+    for (const p of keep) delete p.paint;
+    return { soup, names, parts: keep, nParts, colors, painted, paintMixed };
   }
 
   // ---- saldatura dei vertici: triangoli sciolti -> mesh indicizzata ----
@@ -245,14 +326,14 @@
   async function loadModel(name, u8, opts = {}) {
     const say = (frac, testo) => opts.progress && opts.progress({ fase: 'apertura', frac, testo });
     const maxTri = opts.maxTri ?? 1000000;
-    let soup, names = [], colorParts = null, objects = null, painted = false, colors = [], simplified = 0, m;
+    let soup, names = [], colorParts = null, objects = null, painted = false, paintMixed = 0, colors = [], simplified = 0, m;
     say(0.02, 'Leggo il file');
     if (/\.3mf$/i.test(name) || (u8[0] === 0x50 && u8[1] === 0x4b)) {
       const r = parse3MF(await unzip(u8));
-      ({ soup, names, painted, colors } = r);
+      ({ soup, names, painted, colors, paintMixed } = r);
       const pos = r.parts.filter(p => !p.negative), exts = new Set(pos.map(p => p.ext));
       say(0.15, 'Costruisco il solido');
-      const objs = opts.colors !== false && pos.length > 1 ? [] : null;
+      const objs = opts.colors !== false && pos.length > 1 && r.nParts > 1 ? [] : null;   // i colori dipinti non sono oggetti del file
       if (opts.colors !== false && exts.size > 1) colorParts = colorSolids(r.parts, objs);
       // parti che si sovrappongono (scritte, anelli…) o negative: si uniscono come solidi, non come un'unica maglia
       // (se una parte da sola non è chiusa si torna alla maglia unica, come prima)
@@ -277,8 +358,8 @@
     }
     soup = null;
     say(0.92, 'Controllo gli sbalzi');
-    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, objects, painted, colors };
+    return { m, names, triangles: triangles, finalTriangles: m.numTri(), simplified, colorParts, objects, painted, paintMixed, colors };
   }
 
-  Object.assign(SS, { parseSTL, unzip, parse3MF, weld, manifoldFromSoup, colorSolids, loadModel });
+  Object.assign(SS, { parseSTL, unzip, parse3MF, paintShares, weld, manifoldFromSoup, colorSolids, loadModel });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

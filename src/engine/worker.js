@@ -7,6 +7,14 @@
   const T = { base: null, preps: [], img: null };  // Texture
 
   const meshMsg = (m) => ({ pos: m.pos, tri: m.tri });
+  // come si divide il modello: per colore (un solido per filamento), per parti (gli oggetti del file; senza oggetti,
+  // i corpi separati) o per geometria (solo la forma: colori e oggetti ignorati)
+  const partsFor = (o) => {
+    const d = o.divide || (o.byObject ? 'parti' : 'colore');
+    if (d === 'parti') return objects || null;
+    if (d === 'geometria') return null;
+    return parts;
+  };
   // maglia fine per la texture: le ultime due restano in memoria (anteprima ed export)
   function prepFor(L, cap) {
     let p = T.preps.find(x => x.wanted === L && x.cap === cap);
@@ -28,16 +36,20 @@
         base = r.m; parts = r.colorParts; objects = r.objects;
         const mesh = SS.toMesh(base), P = SS.prep(mesh), ov = msg.overhang;
         const asIs = SS.analyze(P, [0, 0, 1], ov);
-        const comps = SS.rootPieces(base, parts).map(p => p.m); let bestBad = 0;
-        for (const c of comps) { const cm = SS.toMesh(c); bestBad += SS.bestOrientation(c, SS.prep(cm), ov).bad; SS.free(c); }
+        const comps = SS.rootPieces(base, parts); let bestBad = 0, bodies = 0; const groups = [];
+        for (const c of comps) {
+          bodies += c.n;
+          if (c.n > 1) groups.push(c.n); else bestBad += SS.bestOrientation(c.m, SS.prep(SS.toMesh(c.m)), ov).bad;
+          SS.free(c.m);
+        }
         const colorInfo = parts ? parts.map(p => ({ ext: p.ext, hex: p.hex, vol: p.m.volume() })) : null;
         const bb = base.boundingBox();
-        return reply({ type: 'loaded', mesh: meshMsg(mesh), flags: asIs.flags, stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: base.volume(), bodies: comps.length, colors: colorInfo, objects: objects ? objects.map(o => ({ name: o.name, ext: o.ext, vol: o.m.volume() })) : null, painted: r.painted, badAsIs: asIs.bad, badBest: bestBad, min: bb.min, max: bb.max, names: r.names } }, [mesh.pos.buffer, mesh.tri.buffer, asIs.flags.buffer]);
+        return reply({ type: 'loaded', mesh: meshMsg(mesh), flags: asIs.flags, stats: { triangles: r.triangles, finalTriangles: r.finalTriangles, simplified: r.simplified, volume: base.volume(), bodies, groups, colors: colorInfo, objects: objects ? objects.map(o => ({ name: o.name, ext: o.ext, vol: o.m.volume() })) : null, painted: r.painted, paintMixed: r.paintMixed, badAsIs: asIs.bad, badBest: bestBad, min: bb.min, max: bb.max, names: r.names } }, [mesh.pos.buffer, mesh.tri.buffer, asIs.flags.buffer]);
       }
       case 'search': {
         if (!base) throw new Error('Prima apri un modello');
-        const s = SS.search(base, { ...msg.opts, parts: msg.opts.byObject && objects ? objects : parts }, (p) => post({ id: msg.id, type: 'progress', ...p }));
-        return reply({ type: 'cuts', cuts: s.cuts, info: { pieces: s.pieces, bad: s.bad, rootBad: s.rootBad, evals: s.evals, ms: s.ms, stoppedForTime: s.stoppedForTime } });
+        const s = SS.search(base, { ...msg.opts, parts: partsFor(msg.opts) }, (p) => post({ id: msg.id, type: 'progress', ...p }));
+        return reply({ type: 'cuts', cuts: s.cuts, info: { pieces: s.pieces, bad: s.bad, rootBad: s.rootBad, groups: s.groups, evals: s.evals, ms: s.ms, stoppedForTime: s.stoppedForTime } });
       }
       case 'cutAt': {
         if (!base) throw new Error('Prima apri un modello');
@@ -46,8 +58,8 @@
       }
       case 'process': {
         if (!base) throw new Error('Prima apri un modello');
-        last = SS.process(base, msg.cuts, { ...msg.opts, parts: msg.opts.byObject && objects ? objects : parts, progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
-        const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
+        last = SS.process(base, msg.cuts, { ...msg.opts, parts: partsFor(msg.opts), progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
+        const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, bodies: p.bodies, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
         const items = last.items.map(it => ({ name: it.name, ext: it.ext, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
         return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
       }
