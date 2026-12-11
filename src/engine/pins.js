@@ -75,34 +75,74 @@
     return pts.map(p => [p.x, p.y]);
   }
 
-  // fori dei perni per un taglio: ritorna il solido da sottrarre e i perni messi
+  // sceglie fino a "want" punti nella sezione dove test(x, y) riesce (test ritorna un oggetto o null):
+  // parte dal punto più interno e poi prende ogni volta il punto più lontano da quelli già messi; se un punto
+  // non va (il pezzo lì è sottile) prova il successivo, finché arriva al numero chiesto o finiscono i candidati
+  function placePoints(cs, rHole, wall, want, test, maxTests = 60) {
+    const er = cs.offset(-(rHole + wall), 'Round', 2, 24);
+    let s = samples(er, 34); free(er);
+    if (!s.length) return [];
+    s.sort((a, b) => b.d - a.d);
+    const minSep = 2 * rHole + 2 * wall + 1, got = []; let tests = 0;
+    const tryP = (p) => { if (tests >= maxTests) return null; tests++; const r = test(p.x, p.y); return r ? { ...r, x: p.x, y: p.y } : null; };
+    // primo: il più interno che va
+    for (const p of s.slice(0, 12)) { const r = tryP(p); if (r) { got.push(r); break; } }
+    if (!got.length) return [];
+    const bad = new Set();
+    while (got.length < want && tests < maxTests) {
+      const cand = s.filter(p => !bad.has(p)).map(p => ({ p, dd: Math.min(...got.map(g => Math.hypot(p.x - g.x, p.y - g.y))) })).filter(c => c.dd >= minSep).sort((a, b) => b.dd - a.dd);
+      if (!cand.length) break;
+      let ok = false;
+      for (const c of cand.slice(0, 8)) { const r = tryP(c.p); if (r) { got.push(r); ok = true; break; } bad.add(c.p); }
+      if (!ok && cand.length <= 8) break;
+    }
+    // con due perni: il primo si sposta al punto più lontano dal secondo (così si allargano in modo simmetrico)
+    if (want === 2 && got.length === 2) {
+      const far = s.map(p => ({ p, dd: Math.hypot(p.x - got[1].x, p.y - got[1].y) })).sort((a, b) => b.dd - a.dd).slice(0, 4);
+      for (const c of far) { if (c.dd <= Math.hypot(got[0].x - got[1].x, got[0].y - got[1].y) + 0.5) break; const r = tryP(c.p); if (r) { got[0] = r; break; } }
+    }
+    return got;
+  }
+
+  // quanto può entrare un foro dal piano verso +dir: la profondità più lunga fra quelle provate che sta tutta nel pezzo
+  function holeDepth(m, c, dir, rHole, wall, depths) {
+    const { Manifold } = SS.W, RT = transpose(basis(dir));
+    for (const depth of depths) {
+      const probe = Manifold.cylinder(depth + wall, rHole + wall, rHole + wall, 24).transform(mat4(RT, c));
+      const inter = m.intersect(probe), ok = inter.volume() >= probe.volume() * 0.995;
+      free(probe, inter);
+      if (ok) return depth;
+    }
+    return 0;
+  }
+
+  // fori dei perni per un taglio: ritorna il solido da sottrarre e i perni messi. Il perno entra in ognuno dei due pezzi
+  // quanto quel pezzo permette (se da una parte è sottile, lì entra meno e dall'altra di più)
   const HEX = 1 / Math.cos(Math.PI / 6);   // da metà larghezza tra le facce al raggio dei vertici
   function makePins(m, cs, n, d, o) {
     const { Manifold } = SS.W;
-    const rHole = (o.diam + o.gioco) / 2 * HEX, wall = o.parete ?? 1.2, depth0 = o.lunghezza / 2 + 0.5;
+    const rHole = (o.diam + o.gioco) / 2 * HEX, wall = o.parete ?? 1.2, half = o.lunghezza / 2 + 0.5;
     // numero: quanti perni vuole l'utente (0 o niente = automatico, 2 o 3 secondo la sezione)
-    const maxPins = o.numero > 0 ? o.numero : cs.area() > 3000 ? 3 : 2;
-    const pts = pinPoints(cs, rHole, wall, maxPins).map(p => ({ p, spare: false }));
-    if (pts.length > 1) pts.push(...pinPoints(cs, rHole, wall, 1).map(p => ({ p, spare: true })));   // riserva: il punto più interno, se gli altri non vanno
-    const RT = transpose(basis(n)), holes = [], pins = [];
-    for (const { p: [x, y], spare } of pts) {
-      if (spare && pins.length) continue;
+    const want = o.numero > 0 ? o.numero : cs.area() > 3000 ? 3 : 2;
+    const depths = [half * 1.5, half * 1.25, half, half * 0.75, half * 0.5, 2.5].filter(v => v >= 2.5), nn = n.map(v => -v);
+    const pts = placePoints(cs, rHole, wall, want, (x, y) => {
       const c = toWorld(n, d, x, y);
-      let ok = 0;
-      // profondità piena, poi più corta se il pezzo è sottile; sotto i 3 mm per lato il perno non serve
-      for (const depth of [depth0, depth0 * 0.75, depth0 * 0.5].filter(v => v >= 3)) {
-        const probe = Manifold.cylinder(2 * depth + 2 * wall, rHole + wall, rHole + wall, 24, true).transform(mat4(RT, c));
-        const inter = m.intersect(probe), full = probe.volume(), got = inter.volume();
-        free(probe, inter);
-        if (got >= full * 0.995) { ok = depth; break; }
-      }
-      if (!ok) continue;
-      holes.push(Manifold.cylinder(2 * ok, rHole, rHole, 6, true).transform(mat4(RT, c)));
-      pins.push({ c, n, depth: ok, length: Math.round((2 * ok - 1) * 10) / 10 });
+      const a = holeDepth(m, c, n, rHole, wall, depths.filter(v => v <= half * 1.5)); if (!a) return null;
+      const b = holeDepth(m, c, nn, rHole, wall, depths); if (!b) return null;
+      // in tutto non più lungo del perno chiesto (o di poco, se un lato compensa l'altro)
+      let da = Math.min(a, half), db = Math.min(b, half);
+      if (a < half) db = Math.min(b, 2 * half - a); else if (b < half) da = Math.min(a, 2 * half - b);
+      return da + db >= 6 ? { c, da, db } : null;
+    });
+    const RT = transpose(basis(n)), holes = [], pins = [];
+    for (const p of pts) {
+      holes.push(Manifold.cylinder(p.da + p.db, rHole, rHole, 6).translate([0, 0, -p.db]).transform(mat4(RT, p.c)));
+      const mid = add(p.c, scale(n, (p.da - p.db) / 2));
+      pins.push({ c: mid, n, depth: Math.min(p.da, p.db), length: Math.round((p.da + p.db - 1) * 10) / 10 });
     }
     const solid = holes.length ? Manifold.union(holes) : null;
     free(...holes);
-    return { solid, pins };
+    return { solid, pins, want };
   }
 
   // perno da stampare: prisma esagonale sdraiato lungo x, appoggiato su una faccia, con le punte smussate
@@ -132,5 +172,5 @@
     return out;
   }
 
-  Object.assign(SS, { section, toWorld, inside, samples, interiorPoint, pinPoints, makePins, pinMesh, pegSolid, HEX });
+  Object.assign(SS, { section, toWorld, inside, samples, interiorPoint, pinPoints, placePoints, holeDepth, makePins, pinMesh, pegSolid, HEX });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

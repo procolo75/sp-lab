@@ -108,26 +108,24 @@
         const upS = dot(pl.n, upOf(S)), upL = -dot(pl.n, upOf(L));
         const peg = upS > upL + 0.1 ? S : L, hole = peg === S ? L : S, nIn = peg === S ? pl.n : pl.n.map(v => -v);
         const want = o.numero > 0 ? o.numero : area > 3000 ? 3 : area > 500 ? 2 : 1;
-        const pts = SS.pinPoints(cs, rHole, wall, want); free(cs);
+        // il foro (più 0,4 mm in fondo) deve stare tutto dentro il pezzo, con la parete intorno
+        const depths = [o.lunghezza / 2, o.lunghezza * 0.375, o.lunghezza / 4].filter(v => v >= 2.5);
+        const pts = SS.placePoints(cs, rHole, wall, want, (x, y) => {
+          const c = SS.toWorld(pl.n, pl.d, x, y), dep = SS.holeDepth(hole.m, c, nIn, rHole, wall, depths.map(v => v + 0.4));
+          return dep ? { c, depth: dep - 0.4 } : null;
+        });
+        free(cs);
         const RT = SS.transpose(SS.basis(nIn)), pegs = [], holes = [];
         let len = 0;
-        for (const [x, y] of pts) {
-          const c = SS.toWorld(pl.n, pl.d, x, y);
-          for (const depth of [o.lunghezza / 2, o.lunghezza * 0.375, o.lunghezza / 4].filter(v => v >= 2.5)) {
-            // il foro (più 0,4 mm in fondo) deve stare tutto dentro il pezzo, con la parete intorno
-            const probe = Manifold.cylinder(depth + 0.4 + wall, rHole + wall, rHole + wall, 24).transform(SS.mat4(RT, c));
-            const inter = hole.m.intersect(probe), okd = inter.volume() >= probe.volume() * 0.995; free(probe, inter);
-            if (!okd) continue;
-            holes.push(Manifold.cylinder(depth + 0.6, rHole, rHole, 6).translate([0, 0, -0.2]).transform(SS.mat4(RT, c)));
-            pegs.push(SS.pegSolid(o, c, nIn, depth)); len = len || depth;
-            break;
-          }
+        for (const p of pts) {
+          holes.push(Manifold.cylinder(p.depth + 0.6, rHole, rHole, 6).translate([0, 0, -0.2]).transform(SS.mat4(RT, p.c)));
+          pegs.push(SS.pegSolid(o, p.c, nIn, p.depth)); len = Math.max(len, p.depth);
         }
         if (!pegs.length) { done = { a: label(S), b: label(L), area, pins: 0, warn: 'si toccano ma il pezzo è troppo sottile per il foro: va incollato' }; break; }
         const H = Manifold.union(holes), Pg = Manifold.union(pegs);
         const hm = hole.m.subtract(H), pm = peg.m.add(Pg);
         free(H, Pg, hole.m, peg.m, ...holes, ...pegs); hole.m = hm; peg.m = pm;
-        done = { a: label(peg), b: label(hole), area, pins: pegs.length, length: len };
+        done = { a: label(peg), b: label(hole), area, pins: pegs.length, length: len, warn: o.numero > 0 && pegs.length < want ? `${want} perni chiesti, ne stanno ${pegs.length}` : '' };
         break;
       }
       out.push(done || { a: label(S), b: label(L), area: 0, pins: 0, warn: 'si toccano su una superficie curva: niente incastro, va incollato' });
@@ -151,7 +149,7 @@
         let m = P.m, holes = null;
         if (opts.pins && opts.pins.on) {
           const r = SS.makePins(P.m, cs, cut.n, cut.d, opts.pins);
-          holes = r.solid; joint.pins.push(...r.pins);
+          holes = r.solid; joint.pins.push(...r.pins); joint.want = (joint.want || 0) + r.want;
           if (holes) m = P.m.subtract(holes);
         }
         free(cs, holes);
@@ -168,6 +166,7 @@
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
       else if (opts.pins && opts.pins.on && !joint.pins.length) joint.warn = 'sezione troppo piccola o sottile per i perni: va incollato';
+      else if (opts.pins && opts.pins.on && opts.pins.numero > 0 && joint.pins.length < joint.want) joint.warn = `${joint.want} perni chiesti, ne stanno ${joint.pins.length}: il resto della sezione è troppo sottile o troppo vicino al bordo`;
       joints.push(joint);
     });
     return { pieces, joints, contacts };
@@ -279,6 +278,9 @@
             // servono almeno due pezzi veri; qualche frammento in più (capita con i pezzi colorati) conta solo come pezzo in più
             const vols = comps.map(c => c.volume()).sort((x, y) => y - x);
             if (comps.length < 2 || vols[1] < minVol || vols.slice(2).reduce((a, v) => a + v, 0) > vols[1] * 0.5) { free(...comps); continue; }
+            // niente fette: un pezzo vero più sottile di minThick lungo il taglio non regge i perni e non si incolla bene
+            const minThick = opts.minThick ?? 8;
+            if (comps.some(c => { const v = c.volume(); if (v < vols[1] * 0.999) return false; const [lo, hi] = extent(c, pl.n); return hi - lo < minThick; })) { free(...comps); continue; }
             comps.forEach(c => created.add(c));
             const np = comps.map(c => evalPiece(c, opts)); evals++;
             const cut = { n: pl.n, d: pl.d, seed: toWorld(pl.n, pl.d, sx, sy), area };
