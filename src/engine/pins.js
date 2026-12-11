@@ -83,7 +83,7 @@
     let s = samples(er, 34); free(er);
     if (!s.length) return [];
     s.sort((a, b) => b.d - a.d);
-    const minSep = 2 * rHole + 2 * wall + 1, got = []; let tests = 0;
+    const minSep = 2 * rHole + wall + 0.5, got = []; let tests = 0;   // tra due fori la stessa parete che verso il bordo
     const tryP = (p) => { if (tests >= maxTests) return null; tests++; const r = test(p.x, p.y); return r ? { ...r, x: p.x, y: p.y } : null; };
     // primo: il più interno che va
     for (const p of s.slice(0, 12)) { const r = tryP(p); if (r) { got.push(r); break; } }
@@ -122,10 +122,8 @@
   function makePins(m, cs, n, d, o) {
     const { Manifold } = SS.W;
     const rHole = (o.diam + o.gioco) / 2 * HEX, wall = o.parete ?? 1.2, half = o.lunghezza / 2 + 0.5;
-    // numero: quanti perni vuole l'utente (0 o niente = automatico, 2 o 3 secondo la sezione)
-    const want = o.numero > 0 ? o.numero : cs.area() > 3000 ? 3 : 2;
     const depths = [half * 1.5, half * 1.25, half, half * 0.75, half * 0.5, 2.5].filter(v => v >= 2.5), nn = n.map(v => -v);
-    const pts = placePoints(cs, rHole, wall, want, (x, y) => {
+    const test = (x, y) => {
       const c = toWorld(n, d, x, y);
       const a = holeDepth(m, c, n, rHole, wall, depths.filter(v => v <= half * 1.5)); if (!a) return null;
       const b = holeDepth(m, c, nn, rHole, wall, depths); if (!b) return null;
@@ -133,7 +131,21 @@
       let da = Math.min(a, half), db = Math.min(b, half);
       if (a < half) db = Math.min(b, 2 * half - a); else if (b < half) da = Math.min(a, 2 * half - b);
       return da + db >= 6 ? { c, da, db } : null;
-    });
+    };
+    // un taglio può passare per più parti separate (due colli, le gambe di un arco): i perni si contano per ogni parte.
+    // numero: quanti perni vuole l'utente per parte (0 o niente = automatico, 2 o 3 secondo la grandezza)
+    const pts = [], islands = [];
+    const isl = cs.decompose().sort((a, b) => b.area() - a.area());
+    for (const c of isl) {
+      const area = c.area();
+      if (area >= 10) {
+        const want = o.numero > 0 ? o.numero : area > 3000 ? 3 : 2;
+        const got = placePoints(c, rHole, wall, want, test);
+        pts.push(...got); islands.push({ area, want, got: got.length });
+      }
+      free(c);
+    }
+    const want = islands.reduce((a, i) => a + i.want, 0);
     const RT = transpose(basis(n)), holes = [], pins = [];
     for (const p of pts) {
       holes.push(Manifold.cylinder(p.da + p.db, rHole, rHole, 6).translate([0, 0, -p.db]).transform(mat4(RT, p.c)));
@@ -142,7 +154,7 @@
     }
     const solid = holes.length ? Manifold.union(holes) : null;
     free(...holes);
-    return { solid, pins, want };
+    return { solid, pins, want, islands };
   }
 
   // perno da stampare: prisma esagonale sdraiato lungo x, appoggiato su una faccia, con le punte smussate

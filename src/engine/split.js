@@ -110,10 +110,12 @@
         const want = o.numero > 0 ? o.numero : area > 3000 ? 3 : area > 500 ? 2 : 1;
         // il foro (più 0,4 mm in fondo) deve stare tutto dentro il pezzo, con la parete intorno
         const depths = [o.lunghezza / 2, o.lunghezza * 0.375, o.lunghezza / 4].filter(v => v >= 2.5);
-        const pts = SS.placePoints(cs, rHole, wall, want, (x, y) => {
+        const test = (x, y) => {
           const c = SS.toWorld(pl.n, pl.d, x, y), dep = SS.holeDepth(hole.m, c, nIn, rHole, wall, depths.map(v => v + 0.4));
           return dep ? { c, depth: dep - 0.4 } : null;
-        });
+        };
+        const pts = [];
+        for (const ci of cs.decompose()) { if (ci.area() >= 10) pts.push(...SS.placePoints(ci, rHole, wall, want, test)); free(ci); }
         free(cs);
         const RT = SS.transpose(SS.basis(nIn)), pegs = [], holes = [];
         let len = 0;
@@ -149,7 +151,7 @@
         let m = P.m, holes = null;
         if (opts.pins && opts.pins.on) {
           const r = SS.makePins(P.m, cs, cut.n, cut.d, opts.pins);
-          holes = r.solid; joint.pins.push(...r.pins); joint.want = (joint.want || 0) + r.want;
+          holes = r.solid; joint.pins.push(...r.pins); joint.want = (joint.want || 0) + r.want; joint.islands = (joint.islands || []).concat(r.islands);
           if (holes) m = P.m.subtract(holes);
         }
         free(cs, holes);
@@ -166,7 +168,12 @@
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
       else if (opts.pins && opts.pins.on && !joint.pins.length) joint.warn = 'sezione troppo piccola o sottile per i perni: va incollato';
-      else if (opts.pins && opts.pins.on && opts.pins.numero > 0 && joint.pins.length < joint.want) joint.warn = `${joint.want} perni chiesti, ne stanno ${joint.pins.length}: il resto della sezione è troppo sottile o troppo vicino al bordo`;
+      else if (opts.pins && opts.pins.on && opts.pins.numero > 0 && joint.pins.length < joint.want) {
+        const is = joint.islands, k = opts.pins.numero;
+        joint.warn = is.length > 1
+          ? `il taglio passa per ${is.length} parti separate: perni ${is.map(i => i.got).join(' + ')} (ne hai chiesti ${k} per parte); dove sono meno la sezione è troppo piccola o sottile`
+          : `${k} perni chiesti, ne stanno ${joint.pins.length}: il resto della sezione è troppo sottile o troppo vicino al bordo`;
+      }
       joints.push(joint);
     });
     return { pieces, joints, contacts };
