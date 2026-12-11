@@ -7,7 +7,7 @@
     const ov = { ...opts.overhang, bedH: bed.h };
     const say = (frac, testo) => opts.progress && opts.progress({ fase: 'pezzi', frac, testo });
     say(0.05, 'Taglio i pezzi e faccio i fori dei perni');
-    const { pieces, joints } = SS.applyCuts(base, cuts, opts);
+    const { pieces, joints, contacts } = SS.applyCuts(base, cuts, opts);
     // a colori se le parti hanno filamenti diversi (con la divisione per oggetti possono essere tutte dello stesso)
     const colored = !!opts.parts && new Set(opts.parts.map(c => c.ext)).size > 1, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
     for (const p of pieces) if (p.name) p.name = p.name.replace(/\.(stl|obj|3mf|step|stp)$/i, '');
@@ -67,7 +67,8 @@
       if (tiny > 10) warnings.push(`${tiny} pezzi colorati sono molto piccoli (sotto 0,05 cm³): il modello è pensato per una stampa a più colori, così sono tanti pezzetti da incollare`);
     }
     joints.forEach((j, i) => { if (j.warn) warnings.push(`Taglio ${i + 1}: ${j.warn}`); });
-    return { pieces: out, joints, pins, items, nPlates, plateNames, bed, warnings, colored };
+    contacts.forEach(c => { if (c.warn) warnings.push(`${c.a} e ${c.b}: ${c.warn}`); });
+    return { pieces: out, joints, contacts, pins, items, nPlates, plateNames, bed, warnings, colored };
   }
 
   // tutto quello che serve ai file da scaricare

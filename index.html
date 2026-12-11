@@ -1189,10 +1189,12 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
         // con due perni li allarga in modo simmetrico: il secondo è lontano dal primo, il primo diventa il più lontano dal secondo
         let q = p1, dq = 0; for (const p of s) { const d = Math.hypot(p.x - p2.x, p.y - p2.y); if (d > dq) { dq = d; q = p; } }
         pts[0] = q; pts.push(p2);
-        if (maxPins >= 3) {
-          let p3 = null, d3 = minSep;
-          for (const p of s) { const d = Math.min(Math.hypot(p.x - q.x, p.y - q.y), Math.hypot(p.x - p2.x, p.y - p2.y)); if (d >= d3) { d3 = d; p3 = p; } }
-          if (p3) pts.push(p3);
+        // dal terzo in poi: ogni volta il punto più lontano da quelli già messi
+        while (pts.length < maxPins) {
+          let pk = null, dk = minSep;
+          for (const p of s) { const d = Math.min(...pts.map(o => Math.hypot(p.x - o.x, p.y - o.y))); if (d >= dk) { dk = d; pk = p; } }
+          if (!pk) break;
+          pts.push(pk);
         }
       }
     }
@@ -1204,7 +1206,8 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
   function makePins(m, cs, n, d, o) {
     const { Manifold } = SS.W;
     const rHole = (o.diam + o.gioco) / 2 * HEX, wall = o.parete ?? 1.2, depth0 = o.lunghezza / 2 + 0.5;
-    const maxPins = cs.area() > 3000 ? 3 : 2;
+    // numero: quanti perni vuole l'utente (0 o niente = automatico, 2 o 3 secondo la sezione)
+    const maxPins = o.numero > 0 ? o.numero : cs.area() > 3000 ? 3 : 2;
     const pts = pinPoints(cs, rHole, wall, maxPins).map(p => ({ p, spare: false }));
     if (pts.length > 1) pts.push(...pinPoints(cs, rHole, wall, 1).map(p => ({ p, spare: true })));   // riserva: il punto più interno, se gli altri non vanno
     const RT = transpose(basis(n)), holes = [], pins = [];
@@ -1243,7 +1246,19 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     return mesh;
   }
 
-  Object.assign(SS, { section, toWorld, inside, samples, interiorPoint, pinPoints, makePins, pinMesh });
+  // perno attaccato (maschio) per incastrare due pezzi che si toccano: prisma esagonale dal piano n·p = d verso +n,
+  // lungo len, con la punta smussata e 0,6 mm che entrano nel pezzo che lo porta (così si fonde col pezzo)
+  function pegSolid(o, c, n, len) {
+    const { Manifold } = SS.W;
+    const r = o.diam / 2 * HEX, ch = Math.min(0.5, o.diam * 0.15), base = 0.6;
+    const body = Manifold.cylinder(len - ch + base, r, r, 6).translate([0, 0, -base]);
+    const tip = Manifold.cylinder(ch, r, r - ch, 6).translate([0, 0, len - ch]);
+    const u = Manifold.union([body, tip]), out = u.transform(mat4(transpose(basis(n)), c));
+    free(body, tip, u);
+    return out;
+  }
+
+  Object.assign(SS, { section, toWorld, inside, samples, interiorPoint, pinPoints, makePins, pinMesh, pegSolid, HEX });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // Tagli: applicazione (con i fori dei perni) e ricerca automatica (beam search sui piani candidati).
@@ -1314,13 +1329,80 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
       free(...all.filter(m => !keep.includes(m)));
       return groupBodies(keep).map(g => ({ m: g.m, n: g.n, ext: 0, name: '' }));
     }
-    return parts.flatMap(p => groupBodies(p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; })).map(g => ({ m: g.m, n: g.n, ext: p.ext, name: p.name || '' })));
+    return parts.flatMap((p, src) => groupBodies(p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; })).map(g => ({ m: g.m, n: g.n, ext: p.ext, name: p.name || '', src })));
+  }
+
+  // ---------------- incastri tra pezzi che si toccano (colori o parti diverse) ----------------
+  // facce piane di un pezzo, raggruppate per piano: [{ n (verso fuori), d, area }]
+  function planarFaces(m) {
+    const P = SS.prep(SS.toMesh(m)), { mesh: { pos, tri }, nrm, area, T } = P, groups = new Map();
+    for (let t = 0; t < T; t++) {
+      if (!(area[t] > 0)) continue;
+      const n = [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]], i = tri[t * 3] * 3, d = n[0] * pos[i] + n[1] * pos[i + 1] + n[2] * pos[i + 2];
+      const key = n.map(v => Math.round(v * 200)).join(',') + ',' + Math.round(d * 10);
+      let g = groups.get(key); if (!g) { g = { n, d, area: 0 }; groups.set(key, g); }
+      g.area += area[t];
+    }
+    return [...groups.values()].sort((a, b) => b.area - a.area);
+  }
+  // due pezzi di colori (o parti) diversi che si toccano su una faccia piana: perno attaccato a uno, foro nell'altro.
+  // Il perno va sul pezzo che in stampa ha quella faccia più rivolta in su (così il perno cresce dritto senza supporti);
+  // il foro sull'altro, anche se è la faccia che appoggia sul piatto. Ritorna l'elenco degli incastri fatti.
+  function contactJoints(pieces, opts) {
+    const o = opts.pins, out = [];
+    if (!o || !o.on || pieces.length < 2) return out;
+    const { Manifold } = SS.W, ov = opts.overhang || {};
+    const rHole = (o.diam + o.gioco) / 2 * SS.HEX, wall = o.parete ?? 1.2;
+    const bb = pieces.map(p => p.m.boundingBox()), ups = new Map();
+    const upOf = (p) => { if (!ups.has(p)) ups.set(p, orientPiece(p.m, SS.prep(SS.toMesh(p.m)), ov, p.n).u); return ups.get(p); };
+    const label = (p) => (p.name ? p.name.replace(/\.(stl|obj|3mf)$/i, '') + ' ' : '') + (p.ext ? `colore ${p.ext}` : '');
+    for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) {
+      const A = pieces[i], B = pieces[j];
+      if (A.src === B.src || A.src === undefined) continue;
+      if ([0, 1, 2].some(k => bb[i].min[k] > bb[j].max[k] + 0.3 || bb[j].min[k] > bb[i].max[k] + 0.3)) continue;
+      if (A.m.minGap(B.m, 0.3) >= 0.3) continue;
+      const [S, L] = A.m.volume() <= B.m.volume() ? [A, B] : [B, A];
+      let done = null;
+      for (const pl of planarFaces(S.m).filter(g => g.area >= 15).slice(0, 8)) {
+        const cS = section(S.m, pl.n, pl.d - 0.2), cL = section(L.m, pl.n, pl.d + 0.2), cs = cS.intersect(cL), area = cs.area();
+        free(cS, cL);
+        if (area < 15) { free(cs); continue; }
+        // pl.n esce da S ed entra in L
+        const upS = dot(pl.n, upOf(S)), upL = -dot(pl.n, upOf(L));
+        const peg = upS > upL + 0.1 ? S : L, hole = peg === S ? L : S, nIn = peg === S ? pl.n : pl.n.map(v => -v);
+        const want = o.numero > 0 ? o.numero : area > 3000 ? 3 : area > 500 ? 2 : 1;
+        const pts = SS.pinPoints(cs, rHole, wall, want); free(cs);
+        const RT = SS.transpose(SS.basis(nIn)), pegs = [], holes = [];
+        let len = 0;
+        for (const [x, y] of pts) {
+          const c = SS.toWorld(pl.n, pl.d, x, y);
+          for (const depth of [o.lunghezza / 2, o.lunghezza * 0.375, o.lunghezza / 4].filter(v => v >= 2.5)) {
+            // il foro (più 0,4 mm in fondo) deve stare tutto dentro il pezzo, con la parete intorno
+            const probe = Manifold.cylinder(depth + 0.4 + wall, rHole + wall, rHole + wall, 24).transform(SS.mat4(RT, c));
+            const inter = hole.m.intersect(probe), okd = inter.volume() >= probe.volume() * 0.995; free(probe, inter);
+            if (!okd) continue;
+            holes.push(Manifold.cylinder(depth + 0.6, rHole, rHole, 6).translate([0, 0, -0.2]).transform(SS.mat4(RT, c)));
+            pegs.push(SS.pegSolid(o, c, nIn, depth)); len = len || depth;
+            break;
+          }
+        }
+        if (!pegs.length) { done = { a: label(S), b: label(L), area, pins: 0, warn: 'si toccano ma il pezzo è troppo sottile per il foro: va incollato' }; break; }
+        const H = Manifold.union(holes), Pg = Manifold.union(pegs);
+        const hm = hole.m.subtract(H), pm = peg.m.add(Pg);
+        free(H, Pg, hole.m, peg.m, ...holes, ...pegs); hole.m = hm; peg.m = pm;
+        done = { a: label(peg), b: label(hole), area, pins: pegs.length, length: len };
+        break;
+      }
+      out.push(done || { a: label(S), b: label(L), area: 0, pins: 0, warn: 'si toccano su una superficie curva: niente incastro, va incollato' });
+    }
+    return out;
   }
 
   // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
   function applyCuts(base, cuts, opts = {}) {
     const minVol = opts.minVol ?? 1;
     let pieces = rootPieces(base, opts.parts);
+    const contacts = contactJoints(pieces, opts);
     const joints = [];
     cuts.forEach((cut0, ci) => {
       const cut = { ...cut0, n: norm(cut0.n) };
@@ -1344,14 +1426,14 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
         // un taglio a mano su un pezzo snodato: le maglie che restano insieme restano un gruppo
         const keep = isGroup(P) ? groupBodies(keep0) : keep0.map(m => ({ m, n: 1 }));
         free(P.m);
-        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c.m, n: c.n, ext: P.ext, name: P.name })));
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c.m, n: c.n, ext: P.ext, name: P.name, src: P.src })));
         joint.pieces++;
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
       else if (opts.pins && opts.pins.on && !joint.pins.length) joint.warn = 'sezione troppo piccola o sottile per i perni: va incollato';
       joints.push(joint);
     });
-    return { pieces, joints };
+    return { pieces, joints, contacts };
   }
 
   // ---------------- ricerca automatica ----------------
@@ -1539,7 +1621,7 @@ async function Module(moduleArg={}){var moduleRtn;var Module=moduleArg;var ENVIR
     return { n, d: dot(n, pin), seed: pin, area: best.area };
   }
 
-  Object.assign(SS, { cutAt, extent, meshExtent, targets, groupBodies, isGroup, orientPiece, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
+  Object.assign(SS, { contactJoints, planarFaces, cutAt, extent, meshExtent, targets, groupBodies, isGroup, orientPiece, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 // Orienta i pezzi per la stampa e li distribuisce sui piatti (scaffali, primo piatto in cui ci sta).
@@ -1804,7 +1886,7 @@ ${build.join('\n')}
     const ov = { ...opts.overhang, bedH: bed.h };
     const say = (frac, testo) => opts.progress && opts.progress({ fase: 'pezzi', frac, testo });
     say(0.05, 'Taglio i pezzi e faccio i fori dei perni');
-    const { pieces, joints } = SS.applyCuts(base, cuts, opts);
+    const { pieces, joints, contacts } = SS.applyCuts(base, cuts, opts);
     // a colori se le parti hanno filamenti diversi (con la divisione per oggetti possono essere tutte dello stesso)
     const colored = !!opts.parts && new Set(opts.parts.map(c => c.ext)).size > 1, hexOf = new Map((opts.parts || []).map(c => [c.ext, c.hex]));
     for (const p of pieces) if (p.name) p.name = p.name.replace(/\.(stl|obj|3mf|step|stp)$/i, '');
@@ -1864,7 +1946,8 @@ ${build.join('\n')}
       if (tiny > 10) warnings.push(`${tiny} pezzi colorati sono molto piccoli (sotto 0,05 cm³): il modello è pensato per una stampa a più colori, così sono tanti pezzetti da incollare`);
     }
     joints.forEach((j, i) => { if (j.warn) warnings.push(`Taglio ${i + 1}: ${j.warn}`); });
-    return { pieces: out, joints, pins, items, nPlates, plateNames, bed, warnings, colored };
+    contacts.forEach(c => { if (c.warn) warnings.push(`${c.a} e ${c.b}: ${c.warn}`); });
+    return { pieces: out, joints, contacts, pins, items, nPlates, plateNames, bed, warnings, colored };
   }
 
   // tutto quello che serve ai file da scaricare
@@ -2272,7 +2355,7 @@ ${build.join('\n')}
         last = SS.process(base, msg.cuts, { ...msg.opts, parts: partsFor(msg.opts), progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
         const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, bodies: p.bodies, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
         const items = last.items.map(it => ({ name: it.name, ext: it.ext, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
-        return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
+        return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, contacts: last.contacts, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
       }
       case 'export': {
         if (!last) throw new Error('Niente da esportare');
@@ -13480,7 +13563,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       ['bambu-a1', 'Bambu Lab A1', 256, 256, 256], ['bambu-a1-mini', 'Bambu Lab A1 mini', 180, 180, 180], ['bambu-p1s', 'Bambu Lab P1S / X1C', 256, 256, 256],
       ['prusa-mk4', 'Prusa MK4', 250, 210, 220], ['prusa-mini', 'Prusa MINI', 180, 180, 180], ['ender3-v3', 'Creality Ender 3 V3', 220, 220, 250], ['custom', 'Personalizzata', 0, 0, 0],
     ];
-    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150', divide: 'colore' };
+    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pinCount: 0, pref: '150', divide: 'colore' };
     const KEY = 'splab.taglia.v1';
     let S = { ...DEF };
     try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('senzaSupporti.v1') || '{}')); } catch (e) {}
@@ -13490,7 +13573,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     const divide = () => canDivide(S.divide) ? S.divide : ['colore', 'parti', 'geometria'].find(canDivide);
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
     const overhang = () => ({ angle: S.angle, bridge: S.bridge });
-    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1, divide: divide() });
+    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen, numero: +S.pinCount || 0 }, tolBad: 1, divide: divide() });
     const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3, divide: divide() });
 
     // ================= STATO =================
@@ -13526,13 +13609,14 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     R.angle = ui.num({ label: 'Sbalzo massimo', unit: '°', min: 20, max: 80, step: 1, value: S.angle, help: 'Pendenza che la stampante regge senza supporti, misurata dalla verticale. Di solito 45°.', on: (v, soft) => !soft && setS('angle', v) });
     R.bridge = ui.num({ label: 'Ponti fino a', unit: 'mm', min: 0, max: 40, step: 0.5, value: S.bridge, help: 'Le zone a sbalzo strette fino a questa misura si stampano a ponte e non contano come errore.', on: (v, soft) => !soft && setS('bridge', v) });
     s1.rows.append(R.printer, R.bedW, R.bedD, R.bedH, R.angle, R.bridge);
-    R.pinsOn = ui.bool({ label: 'Fori per i perni', value: S.pinsOn, help: 'Due o tre fori per taglio, dove la sezione è abbastanza larga: i perni tengono i pezzi allineati mentre incolli.', on: (v) => setS('pinsOn', v) });
+    R.pinsOn = ui.bool({ label: 'Perni e incastri', value: S.pinsOn, help: 'Sui tagli: fori per perni esagonali stampati a parte. Tra pezzi di colori (o parti) diversi che si toccano su una faccia piana: un perno attaccato a un pezzo e il foro nell\'altro, per incastrarli e incollarli dritti.', on: (v) => setS('pinsOn', v) });
+    R.pinCount = ui.select({ label: 'Quanti perni', value: String(S.pinCount || 0), options: [['0', 'automatico'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], help: 'Per ogni taglio o incastro. Automatico: secondo la grandezza della faccia. Se non ci stanno tutti ne metto quanti ci stanno.', on: (v) => setS('pinCount', +v) });
     R.pinPreset = ui.select({ label: 'Perni da', value: '', options: [['', 'misura mia'], ['3', 'esagono 3 mm'], ['4', 'esagono 4 mm'], ['5', 'esagono 5 mm'], ['6', 'esagono 6 mm']], on: (v) => { if (!v) return; remember('S:pin'); S.pinDiam = +v; save(); showSettings(); changed(); } });
     R.pinDiam = ui.num({ label: 'Larghezza', unit: 'mm', min: 2, max: 12, step: 0.05, value: S.pinDiam, help: 'Perni esagonali: misura tra due facce opposte. Un tondino dello stesso diametro entra lo stesso.', on: (v, soft) => !soft && setS('pinDiam', v) });
     R.pinLen = ui.num({ label: 'Lunghezza', unit: 'mm', min: 4, max: 60, step: 1, value: S.pinLen, help: 'Si accorcia da sola dove il pezzo è sottile.', on: (v, soft) => !soft && setS('pinLen', v) });
     R.pinGap = ui.num({ label: 'Gioco del foro', unit: 'mm', min: 0, max: 1, step: 0.05, value: S.pinGap, on: (v, soft) => !soft && setS('pinGap', v) });
     R.pinPrint = ui.bool({ label: 'Stampa anche i perni', value: S.pinPrint, on: (v) => setS('pinPrint', v) });
-    s2.rows.append(R.pinsOn, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
+    s2.rows.append(R.pinsOn, R.pinCount, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
     const DIVIDE_HELP = {
       colore: 'Un pezzo per ogni colore, ognuno sul suo piatto. Anche i colori dipinti a pennello, se ogni corpo è di un colore solo.',
       parti: 'Ogni oggetto del file (cappello, sciarpa, corpo…) è un pezzo a sé; se il file ha un oggetto solo, i suoi corpi separati. Dove due oggetti si sovrappongono vince il più piccolo.',
@@ -13555,8 +13639,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       R.printer.set(S.printer);
       const dv = divide(); R.divide.set(dv); R.divide.querySelectorAll('.seg button').forEach(b => { b.hidden = !canDivide(b.dataset.v); });
       R.divide.hidden = !model; R.divide.querySelector('.help').textContent = DIVIDE_HELP[dv]; divNote.hidden = !(model && model.stats.groups && model.stats.groups.length); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
-      R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
-      for (const k of ['pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
+      R.pinCount.set(String(S.pinCount || 0)); R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
+      for (const k of ['pinCount', 'pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
     }
     showSettings();
 
@@ -13920,8 +14004,10 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       const plateOf = new Map(r.items.filter(it => !it.pin).map(it => [it.piece, it.plate]));
       const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${pieceColor(i)}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 && p.bodies < 2 ? 'bad' : ''}">${p.bodies > 1 ? 'snodato, come nel file' : p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
       const pins = [...pinsBy].map(([l, n]) => `${n} esagonali ${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
+      const inc = (r.contacts || []).filter(c => c.pins).map(c => `${esc(c.a)} → ${esc(c.b)}: ${c.pins} ${c.pins === 1 ? 'perno' : 'perni'} ${fmt(S.pinDiam, 2)} mm sporgenti ${fmt(c.length, 1)} mm`);
       resBox.className = '';
       resBox.innerHTML = `<table class="pieces">${rows}</table>`
+        + (inc.length ? `<p class="note">Incastri (perno attaccato al primo, foro nel secondo): ${inc.join('; ')}.</p>` : '')
         + (pins ? `<p class="note">Perni: ${pins}${S.pinPrint ? ' (stampati sul piatto ' + [...new Set(r.items.filter(it => it.pin).map(it => it.plate + 1))].join(', ') + ')' : ' (da procurare)'}.</p>` : '')
         + (r.warnings.length ? `<ul class="warns">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '');
       resBox.querySelectorAll('tr[data-i]').forEach(tr => tr.addEventListener('click', () => { selPiece = +tr.dataset.i; markPiece(); }));

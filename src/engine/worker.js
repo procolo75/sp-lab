@@ -61,7 +61,7 @@
         last = SS.process(base, msg.cuts, { ...msg.opts, parts: partsFor(msg.opts), progress: (p) => post({ id: msg.id, type: 'progress', ...p }) });
         const pieces = last.pieces.map(p => ({ name: p.name, ext: p.ext, hex: p.hex, mesh: { pos: p.mesh.pos, tri: p.mesh.tri }, flags: p.flags, bad: p.bad, bodies: p.bodies, tolerated: p.tolerated, vol: p.vol, u: p.u, h: p.pm.h, w: p.pm.w, d: p.pm.d }));
         const items = last.items.map(it => ({ name: it.name, ext: it.ext, piece: it.piece, pin: !!it.pin, plate: it.plate, oversize: !!it.oversize, mesh: { pos: it.mesh.pos.slice(), tri: it.mesh.tri } }));
-        return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
+        return reply({ type: 'result', pieces, items, colored: last.colored, nPlates: last.nPlates, plateNames: last.plateNames, bed: last.bed, contacts: last.contacts, joints: last.joints.map(j => ({ area: j.area, warn: j.warn, pieces: j.pieces, pins: j.pins.map(p => ({ c: p.c, n: p.n, depth: p.depth, length: p.length })) })), warnings: last.warnings });
       }
       case 'export': {
         if (!last) throw new Error('Niente da esportare');

@@ -63,10 +63,12 @@
         // con due perni li allarga in modo simmetrico: il secondo è lontano dal primo, il primo diventa il più lontano dal secondo
         let q = p1, dq = 0; for (const p of s) { const d = Math.hypot(p.x - p2.x, p.y - p2.y); if (d > dq) { dq = d; q = p; } }
         pts[0] = q; pts.push(p2);
-        if (maxPins >= 3) {
-          let p3 = null, d3 = minSep;
-          for (const p of s) { const d = Math.min(Math.hypot(p.x - q.x, p.y - q.y), Math.hypot(p.x - p2.x, p.y - p2.y)); if (d >= d3) { d3 = d; p3 = p; } }
-          if (p3) pts.push(p3);
+        // dal terzo in poi: ogni volta il punto più lontano da quelli già messi
+        while (pts.length < maxPins) {
+          let pk = null, dk = minSep;
+          for (const p of s) { const d = Math.min(...pts.map(o => Math.hypot(p.x - o.x, p.y - o.y))); if (d >= dk) { dk = d; pk = p; } }
+          if (!pk) break;
+          pts.push(pk);
         }
       }
     }
@@ -78,7 +80,8 @@
   function makePins(m, cs, n, d, o) {
     const { Manifold } = SS.W;
     const rHole = (o.diam + o.gioco) / 2 * HEX, wall = o.parete ?? 1.2, depth0 = o.lunghezza / 2 + 0.5;
-    const maxPins = cs.area() > 3000 ? 3 : 2;
+    // numero: quanti perni vuole l'utente (0 o niente = automatico, 2 o 3 secondo la sezione)
+    const maxPins = o.numero > 0 ? o.numero : cs.area() > 3000 ? 3 : 2;
     const pts = pinPoints(cs, rHole, wall, maxPins).map(p => ({ p, spare: false }));
     if (pts.length > 1) pts.push(...pinPoints(cs, rHole, wall, 1).map(p => ({ p, spare: true })));   // riserva: il punto più interno, se gli altri non vanno
     const RT = transpose(basis(n)), holes = [], pins = [];
@@ -117,5 +120,17 @@
     return mesh;
   }
 
-  Object.assign(SS, { section, toWorld, inside, samples, interiorPoint, pinPoints, makePins, pinMesh });
+  // perno attaccato (maschio) per incastrare due pezzi che si toccano: prisma esagonale dal piano n·p = d verso +n,
+  // lungo len, con la punta smussata e 0,6 mm che entrano nel pezzo che lo porta (così si fonde col pezzo)
+  function pegSolid(o, c, n, len) {
+    const { Manifold } = SS.W;
+    const r = o.diam / 2 * HEX, ch = Math.min(0.5, o.diam * 0.15), base = 0.6;
+    const body = Manifold.cylinder(len - ch + base, r, r, 6).translate([0, 0, -base]);
+    const tip = Manifold.cylinder(ch, r, r - ch, 6).translate([0, 0, len - ch]);
+    const u = Manifold.union([body, tip]), out = u.transform(mat4(transpose(basis(n)), c));
+    free(body, tip, u);
+    return out;
+  }
+
+  Object.assign(SS, { section, toWorld, inside, samples, interiorPoint, pinPoints, makePins, pinMesh, pegSolid, HEX });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

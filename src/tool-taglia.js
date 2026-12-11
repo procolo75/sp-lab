@@ -12,7 +12,7 @@
       ['bambu-a1', 'Bambu Lab A1', 256, 256, 256], ['bambu-a1-mini', 'Bambu Lab A1 mini', 180, 180, 180], ['bambu-p1s', 'Bambu Lab P1S / X1C', 256, 256, 256],
       ['prusa-mk4', 'Prusa MK4', 250, 210, 220], ['prusa-mini', 'Prusa MINI', 180, 180, 180], ['ender3-v3', 'Creality Ender 3 V3', 220, 220, 250], ['custom', 'Personalizzata', 0, 0, 0],
     ];
-    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pref: '150', divide: 'colore' };
+    const DEF = { printer: 'kobra-s1', bedW: 250, bedD: 250, bedH: 250, angle: 45, bridge: 5, pinsOn: true, pinDiam: 4, pinLen: 12, pinGap: 0.25, pinPrint: true, pinCount: 0, pref: '150', divide: 'colore' };
     const KEY = 'splab.taglia.v1';
     let S = { ...DEF };
     try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('senzaSupporti.v1') || '{}')); } catch (e) {}
@@ -22,7 +22,7 @@
     const divide = () => canDivide(S.divide) ? S.divide : ['colore', 'parti', 'geometria'].find(canDivide);
     const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
     const overhang = () => ({ angle: S.angle, bridge: S.bridge });
-    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen }, tolBad: 1, divide: divide() });
+    const procOpts = () => ({ bed: { w: S.bedW, d: S.bedD, h: S.bedH }, overhang: overhang(), pins: { on: S.pinsOn, stampa: S.pinPrint, diam: S.pinDiam, gioco: S.pinGap, lunghezza: S.pinLen, numero: +S.pinCount || 0 }, tolBad: 1, divide: divide() });
     const searchOpts = () => ({ ...overhang(), bedH: S.bedH, maxCuts: 4, piecePenalty: +S.pref, timeLimit: 90, beam: 3, divide: divide() });
 
     // ================= STATO =================
@@ -58,13 +58,14 @@
     R.angle = ui.num({ label: 'Sbalzo massimo', unit: '°', min: 20, max: 80, step: 1, value: S.angle, help: 'Pendenza che la stampante regge senza supporti, misurata dalla verticale. Di solito 45°.', on: (v, soft) => !soft && setS('angle', v) });
     R.bridge = ui.num({ label: 'Ponti fino a', unit: 'mm', min: 0, max: 40, step: 0.5, value: S.bridge, help: 'Le zone a sbalzo strette fino a questa misura si stampano a ponte e non contano come errore.', on: (v, soft) => !soft && setS('bridge', v) });
     s1.rows.append(R.printer, R.bedW, R.bedD, R.bedH, R.angle, R.bridge);
-    R.pinsOn = ui.bool({ label: 'Fori per i perni', value: S.pinsOn, help: 'Due o tre fori per taglio, dove la sezione è abbastanza larga: i perni tengono i pezzi allineati mentre incolli.', on: (v) => setS('pinsOn', v) });
+    R.pinsOn = ui.bool({ label: 'Perni e incastri', value: S.pinsOn, help: 'Sui tagli: fori per perni esagonali stampati a parte. Tra pezzi di colori (o parti) diversi che si toccano su una faccia piana: un perno attaccato a un pezzo e il foro nell\'altro, per incastrarli e incollarli dritti.', on: (v) => setS('pinsOn', v) });
+    R.pinCount = ui.select({ label: 'Quanti perni', value: String(S.pinCount || 0), options: [['0', 'automatico'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']], help: 'Per ogni taglio o incastro. Automatico: secondo la grandezza della faccia. Se non ci stanno tutti ne metto quanti ci stanno.', on: (v) => setS('pinCount', +v) });
     R.pinPreset = ui.select({ label: 'Perni da', value: '', options: [['', 'misura mia'], ['3', 'esagono 3 mm'], ['4', 'esagono 4 mm'], ['5', 'esagono 5 mm'], ['6', 'esagono 6 mm']], on: (v) => { if (!v) return; remember('S:pin'); S.pinDiam = +v; save(); showSettings(); changed(); } });
     R.pinDiam = ui.num({ label: 'Larghezza', unit: 'mm', min: 2, max: 12, step: 0.05, value: S.pinDiam, help: 'Perni esagonali: misura tra due facce opposte. Un tondino dello stesso diametro entra lo stesso.', on: (v, soft) => !soft && setS('pinDiam', v) });
     R.pinLen = ui.num({ label: 'Lunghezza', unit: 'mm', min: 4, max: 60, step: 1, value: S.pinLen, help: 'Si accorcia da sola dove il pezzo è sottile.', on: (v, soft) => !soft && setS('pinLen', v) });
     R.pinGap = ui.num({ label: 'Gioco del foro', unit: 'mm', min: 0, max: 1, step: 0.05, value: S.pinGap, on: (v, soft) => !soft && setS('pinGap', v) });
     R.pinPrint = ui.bool({ label: 'Stampa anche i perni', value: S.pinPrint, on: (v) => setS('pinPrint', v) });
-    s2.rows.append(R.pinsOn, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
+    s2.rows.append(R.pinsOn, R.pinCount, R.pinPreset, R.pinDiam, R.pinLen, R.pinGap, R.pinPrint);
     const DIVIDE_HELP = {
       colore: 'Un pezzo per ogni colore, ognuno sul suo piatto. Anche i colori dipinti a pennello, se ogni corpo è di un colore solo.',
       parti: 'Ogni oggetto del file (cappello, sciarpa, corpo…) è un pezzo a sé; se il file ha un oggetto solo, i suoi corpi separati. Dove due oggetti si sovrappongono vince il più piccolo.',
@@ -87,8 +88,8 @@
       R.printer.set(S.printer);
       const dv = divide(); R.divide.set(dv); R.divide.querySelectorAll('.seg button').forEach(b => { b.hidden = !canDivide(b.dataset.v); });
       R.divide.hidden = !model; R.divide.querySelector('.help').textContent = DIVIDE_HELP[dv]; divNote.hidden = !(model && model.stats.groups && model.stats.groups.length); R.pinsOn.set(S.pinsOn); R.pinPrint.set(S.pinPrint); R.pref.set(S.pref);
-      R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
-      for (const k of ['pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
+      R.pinCount.set(String(S.pinCount || 0)); R.pinPreset.set(['3', '4', '5', '6'].includes(String(S.pinDiam)) ? String(S.pinDiam) : '');
+      for (const k of ['pinCount', 'pinDiam', 'pinLen', 'pinGap', 'pinPrint', 'pinPreset']) R[k].hidden = !S.pinsOn;
     }
     showSettings();
 
@@ -452,8 +453,10 @@
       const plateOf = new Map(r.items.filter(it => !it.pin).map(it => [it.piece, it.plate]));
       const rows = r.pieces.map((p, i) => `<tr data-i="${i}"><td><span class="sw" style="background:${pieceColor(i)}"></span>${esc(p.name)}</td><td>${fmt(p.vol / 1000, 1)} cm³</td><td>h ${fmt(p.h, 0)}</td><td class="${p.bad > 1 && p.bodies < 2 ? 'bad' : ''}">${p.bodies > 1 ? 'snodato, come nel file' : p.bad > 1 ? fmt(p.bad, 0) + ' mm² a sbalzo' : 'ok'}</td><td>piatto ${(plateOf.get(i) ?? 0) + 1}</td></tr>`).join('');
       const pins = [...pinsBy].map(([l, n]) => `${n} esagonali ${fmt(S.pinDiam, 2)} × ${fmt(l)} mm`).join(', ');
+      const inc = (r.contacts || []).filter(c => c.pins).map(c => `${esc(c.a)} → ${esc(c.b)}: ${c.pins} ${c.pins === 1 ? 'perno' : 'perni'} ${fmt(S.pinDiam, 2)} mm sporgenti ${fmt(c.length, 1)} mm`);
       resBox.className = '';
       resBox.innerHTML = `<table class="pieces">${rows}</table>`
+        + (inc.length ? `<p class="note">Incastri (perno attaccato al primo, foro nel secondo): ${inc.join('; ')}.</p>` : '')
         + (pins ? `<p class="note">Perni: ${pins}${S.pinPrint ? ' (stampati sul piatto ' + [...new Set(r.items.filter(it => it.pin).map(it => it.plate + 1))].join(', ') + ')' : ' (da procurare)'}.</p>` : '')
         + (r.warnings.length ? `<ul class="warns">${r.warnings.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : '');
       resBox.querySelectorAll('tr[data-i]').forEach(tr => tr.addEventListener('click', () => { selPiece = +tr.dataset.i; markPiece(); }));

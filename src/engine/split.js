@@ -66,13 +66,80 @@
       free(...all.filter(m => !keep.includes(m)));
       return groupBodies(keep).map(g => ({ m: g.m, n: g.n, ext: 0, name: '' }));
     }
-    return parts.flatMap(p => groupBodies(p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; })).map(g => ({ m: g.m, n: g.n, ext: p.ext, name: p.name || '' })));
+    return parts.flatMap((p, src) => groupBodies(p.m.decompose().filter(m => { const ok = m.volume() > 0.5; if (!ok) free(m); return ok; })).map(g => ({ m: g.m, n: g.n, ext: p.ext, name: p.name || '', src })));
+  }
+
+  // ---------------- incastri tra pezzi che si toccano (colori o parti diverse) ----------------
+  // facce piane di un pezzo, raggruppate per piano: [{ n (verso fuori), d, area }]
+  function planarFaces(m) {
+    const P = SS.prep(SS.toMesh(m)), { mesh: { pos, tri }, nrm, area, T } = P, groups = new Map();
+    for (let t = 0; t < T; t++) {
+      if (!(area[t] > 0)) continue;
+      const n = [nrm[t * 3], nrm[t * 3 + 1], nrm[t * 3 + 2]], i = tri[t * 3] * 3, d = n[0] * pos[i] + n[1] * pos[i + 1] + n[2] * pos[i + 2];
+      const key = n.map(v => Math.round(v * 200)).join(',') + ',' + Math.round(d * 10);
+      let g = groups.get(key); if (!g) { g = { n, d, area: 0 }; groups.set(key, g); }
+      g.area += area[t];
+    }
+    return [...groups.values()].sort((a, b) => b.area - a.area);
+  }
+  // due pezzi di colori (o parti) diversi che si toccano su una faccia piana: perno attaccato a uno, foro nell'altro.
+  // Il perno va sul pezzo che in stampa ha quella faccia più rivolta in su (così il perno cresce dritto senza supporti);
+  // il foro sull'altro, anche se è la faccia che appoggia sul piatto. Ritorna l'elenco degli incastri fatti.
+  function contactJoints(pieces, opts) {
+    const o = opts.pins, out = [];
+    if (!o || !o.on || pieces.length < 2) return out;
+    const { Manifold } = SS.W, ov = opts.overhang || {};
+    const rHole = (o.diam + o.gioco) / 2 * SS.HEX, wall = o.parete ?? 1.2;
+    const bb = pieces.map(p => p.m.boundingBox()), ups = new Map();
+    const upOf = (p) => { if (!ups.has(p)) ups.set(p, orientPiece(p.m, SS.prep(SS.toMesh(p.m)), ov, p.n).u); return ups.get(p); };
+    const label = (p) => (p.name ? p.name.replace(/\.(stl|obj|3mf)$/i, '') + ' ' : '') + (p.ext ? `colore ${p.ext}` : '');
+    for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) {
+      const A = pieces[i], B = pieces[j];
+      if (A.src === B.src || A.src === undefined) continue;
+      if ([0, 1, 2].some(k => bb[i].min[k] > bb[j].max[k] + 0.3 || bb[j].min[k] > bb[i].max[k] + 0.3)) continue;
+      if (A.m.minGap(B.m, 0.3) >= 0.3) continue;
+      const [S, L] = A.m.volume() <= B.m.volume() ? [A, B] : [B, A];
+      let done = null;
+      for (const pl of planarFaces(S.m).filter(g => g.area >= 15).slice(0, 8)) {
+        const cS = section(S.m, pl.n, pl.d - 0.2), cL = section(L.m, pl.n, pl.d + 0.2), cs = cS.intersect(cL), area = cs.area();
+        free(cS, cL);
+        if (area < 15) { free(cs); continue; }
+        // pl.n esce da S ed entra in L
+        const upS = dot(pl.n, upOf(S)), upL = -dot(pl.n, upOf(L));
+        const peg = upS > upL + 0.1 ? S : L, hole = peg === S ? L : S, nIn = peg === S ? pl.n : pl.n.map(v => -v);
+        const want = o.numero > 0 ? o.numero : area > 3000 ? 3 : area > 500 ? 2 : 1;
+        const pts = SS.pinPoints(cs, rHole, wall, want); free(cs);
+        const RT = SS.transpose(SS.basis(nIn)), pegs = [], holes = [];
+        let len = 0;
+        for (const [x, y] of pts) {
+          const c = SS.toWorld(pl.n, pl.d, x, y);
+          for (const depth of [o.lunghezza / 2, o.lunghezza * 0.375, o.lunghezza / 4].filter(v => v >= 2.5)) {
+            // il foro (più 0,4 mm in fondo) deve stare tutto dentro il pezzo, con la parete intorno
+            const probe = Manifold.cylinder(depth + 0.4 + wall, rHole + wall, rHole + wall, 24).transform(SS.mat4(RT, c));
+            const inter = hole.m.intersect(probe), okd = inter.volume() >= probe.volume() * 0.995; free(probe, inter);
+            if (!okd) continue;
+            holes.push(Manifold.cylinder(depth + 0.6, rHole, rHole, 6).translate([0, 0, -0.2]).transform(SS.mat4(RT, c)));
+            pegs.push(SS.pegSolid(o, c, nIn, depth)); len = len || depth;
+            break;
+          }
+        }
+        if (!pegs.length) { done = { a: label(S), b: label(L), area, pins: 0, warn: 'si toccano ma il pezzo è troppo sottile per il foro: va incollato' }; break; }
+        const H = Manifold.union(holes), Pg = Manifold.union(pegs);
+        const hm = hole.m.subtract(H), pm = peg.m.add(Pg);
+        free(H, Pg, hole.m, peg.m, ...holes, ...pegs); hole.m = hm; peg.m = pm;
+        done = { a: label(peg), b: label(hole), area, pins: pegs.length, length: len };
+        break;
+      }
+      out.push(done || { a: label(S), b: label(L), area: 0, pins: 0, warn: 'si toccano su una superficie curva: niente incastro, va incollato' });
+    }
+    return out;
   }
 
   // applica i tagli in ordine; ritorna i pezzi e, per ogni taglio, la sezione e i perni messi
   function applyCuts(base, cuts, opts = {}) {
     const minVol = opts.minVol ?? 1;
     let pieces = rootPieces(base, opts.parts);
+    const contacts = contactJoints(pieces, opts);
     const joints = [];
     cuts.forEach((cut0, ci) => {
       const cut = { ...cut0, n: norm(cut0.n) };
@@ -96,14 +163,14 @@
         // un taglio a mano su un pezzo snodato: le maglie che restano insieme restano un gruppo
         const keep = isGroup(P) ? groupBodies(keep0) : keep0.map(m => ({ m, n: 1 }));
         free(P.m);
-        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c.m, n: c.n, ext: P.ext, name: P.name })));
+        pieces = pieces.filter(p => p !== P).concat(keep.map(c => ({ m: c.m, n: c.n, ext: P.ext, name: P.name, src: P.src })));
         joint.pieces++;
       }
       if (!joint.pieces) joint.warn = 'non taglia nessun pezzo';
       else if (opts.pins && opts.pins.on && !joint.pins.length) joint.warn = 'sezione troppo piccola o sottile per i perni: va incollato';
       joints.push(joint);
     });
-    return { pieces, joints };
+    return { pieces, joints, contacts };
   }
 
   // ---------------- ricerca automatica ----------------
@@ -291,5 +358,5 @@
     return { n, d: dot(n, pin), seed: pin, area: best.area };
   }
 
-  Object.assign(SS, { cutAt, extent, meshExtent, targets, groupBodies, isGroup, orientPiece, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
+  Object.assign(SS, { contactJoints, planarFaces, cutAt, extent, meshExtent, targets, groupBodies, isGroup, orientPiece, rootPieces, applyCuts, evalPiece, candidatePlanes, search });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
