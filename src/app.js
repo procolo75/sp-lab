@@ -792,6 +792,41 @@
         { sec: 'Stampa', id: 'copie', label: 'Quante', type: 'int', min: 1, max: 8, def: 2 },
       ],
     },
+    ripiano: {
+      label: 'Mensola',
+      params: [
+        { sec: 'Forma', id: 'tipo', label: 'Tipo', type: 'select', menu: true, def: 'schienale', options: [['schienale', 'Con schienale da avvitare (tipo MOSSLANDA)'], ['piatta', 'Piatta, sui reggimensola']],
+          help: 'Con schienale: lo schienale sale sopra il piano e le viti al muro stanno lì in alto, coperte da quello che appoggi. Piatta: solo il piano, da appoggiare sui reggimensola (scheda Reggimensola).' },
+        { sec: 'Forma', id: 'forma', label: 'Pianta', type: 'select', def: 'dritta', options: [['dritta', 'Dritta'], ['tonda', 'Angoli davanti arrotondati'], ['curva', 'Davanti ad arco'], ['angolare', 'Ad angolo (su due muri)'], ['quarto', 'Quarto di cerchio (nell\'angolo)']] },
+        { sec: 'Misure', id: 'lunghezza', label: 'Lunghezza', type: 'num', min: 60, max: 3000, step: 10, def: 600, unit: 'mm', help: 'Lungo il muro. Ad angolo: sul muro di destra; quarto di cerchio: il lato su ognuno dei due muri.' },
+        { sec: 'Misure', id: 'lunghezza2', label: 'Lunghezza sull\'altro muro', type: 'num', min: 60, max: 3000, step: 10, def: 400, unit: 'mm', show: p => p.forma === 'angolare' },
+        { sec: 'Misure', id: 'profondita', label: 'Profondità', type: 'num', min: 30, max: 500, step: 5, def: 90, unit: 'mm', show: p => p.forma !== 'quarto', help: 'Dal muro al bordo davanti. La MOSSLANDA è profonda 120 mm.' },
+        { sec: 'Misure', id: 'raggioAngoli', label: 'Raggio degli angoli', type: 'num', min: 5, max: 250, step: 1, def: 20, unit: 'mm', show: p => p.forma === 'tonda' },
+        { sec: 'Misure', id: 'profLati', label: 'Profondità alle estremità', type: 'num', min: 15, max: 500, step: 5, def: 50, unit: 'mm', show: p => p.forma === 'curva', help: 'L\'arco va da questa profondità, ai lati, alla profondità piena in mezzo.' },
+        { sec: 'Misure', id: 'spessore', label: 'Spessore del piano', type: 'num', min: 4, max: 30, step: 0.5, def: 10, unit: 'mm', help: 'Più spesso regge molto di più (il carico cresce col quadrato). Sotto 8 mm niente perni da 4 mm.' },
+        { sec: 'Schienale', id: 'altezzaSch', label: 'Sale sopra il piano', type: 'num', min: 15, max: 200, step: 1, def: 35, unit: 'mm', show: p => p.tipo !== 'piatta', help: 'Le viti stanno qui. Più alto = le viti tirano meno (leva più lunga) e la mensola regge di più.' },
+        { sec: 'Schienale', id: 'spessoreSch', label: 'Spessore', type: 'num', min: 4, max: 20, step: 0.5, def: 8, unit: 'mm', show: p => p.tipo !== 'piatta' },
+        { sec: 'Schienale', id: 'raccordo', label: 'Raccordo con il piano', type: 'num', min: 0, max: 20, step: 1, def: 6, unit: 'mm', show: p => p.tipo !== 'piatta', help: 'Curva nell\'angolo tra piano e schienale: toglie il punto debole dove si spezzerebbe. Almeno metà dello spessore del piano.' },
+        { sec: 'Schienale', id: 'viti', label: 'Viti per pezzo', type: 'int', min: 1, max: 6, def: 2, show: p => p.tipo !== 'piatta', help: 'Ogni pezzo si avvita da solo al muro (i pezzi corti sotto 70 mm ne hanno una).' },
+        { sec: 'Schienale', id: 'vite', label: 'Diametro vite', type: 'num', min: 3, max: 6, step: 0.5, def: 4, unit: 'mm', show: p => p.tipo !== 'piatta' },
+        { sec: 'Schienale', id: 'svasati', label: 'Fori svasati', type: 'bool', def: true, show: p => p.tipo !== 'piatta', help: 'Per viti a testa piana: la testa resta a filo e non tocca i quadri.' },
+        { sec: 'Davanti', id: 'labbro', label: 'Labbro davanti', type: 'num', min: 0, max: 80, step: 1, def: 12, unit: 'mm', help: 'Quanto sale il bordo davanti sopra il piano: tiene fermi quadri e libri. 0 = niente labbro.' },
+        { sec: 'Davanti', id: 'spessoreLabbro', label: 'Spessore labbro', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 },
+        { sec: 'Davanti', id: 'sponde', label: 'Labbro anche ai lati', type: 'bool', def: false, show: p => p.labbro > 0, help: 'Il bordo gira anche sulle estremità: niente cade di lato (portaspezie).' },
+        { sec: 'Davanti', id: 'scanalatura', label: 'Scanalatura per le cornici', type: 'bool', def: true, show: p => p.labbro > 0, help: 'Come nella MOSSLANDA: un solco nel piano dietro il labbro, dove si appoggia il fondo della cornice.' },
+        { sec: 'Davanti', id: 'larghScan', label: 'Larghezza scanalatura', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
+        { sec: 'Davanti', id: 'profScan', label: 'Profondità scanalatura', type: 'num', min: 1, max: 10, step: 0.5, def: 3, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
+        { sec: 'Davanti', id: 'distScan', label: 'Distanza dal labbro', type: 'num', min: 0, max: 60, step: 1, def: 8, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
+        { sec: 'Carico', id: 'materiale', label: 'Materiale', type: 'select', def: 'pla', options: [['pla', 'PLA'], ['petg', 'PETG'], ['abs', 'ABS / ASA'], ['placf', 'PLA-CF'], ['petgcf', 'PETG-CF'], ['pacf', 'Nylon PA-CF']],
+          help: 'Il carico massimo è per pesi che restano lì anni (la plastica sotto carico si deforma piano piano): conta lo scorrimento, non solo la rottura. PLA in casa va bene; vicino a termosifoni o al sole meglio PETG o ASA.' },
+        { sec: 'Carico', id: 'muro', label: 'Muro', type: 'select', def: 'forato', show: p => p.tipo !== 'piatta', options: [['cemento', 'Cemento o mattone pieno'], ['forato', 'Mattone forato'], ['legno', 'Legno'], ['cartongesso', 'Cartongesso (tasselli a farfalla)']], help: 'Quanto reggono le viti nel muro, con i tasselli giusti.' },
+        { sec: 'Carico', id: 'reggi', label: 'Reggimensola', type: 'int', min: 0, max: 20, def: 0, show: p => p.tipo === 'piatta', help: '0 = automatico: uno sotto ogni giunto tra i pezzi, uno vicino a ogni estremità e altri se un tratto supera 45 cm. Con un numero se ne aggiungono nei tratti più lunghi.' },
+        { sec: 'Stampa', id: 'piatto', label: 'Lato del piatto', type: 'num', min: 150, max: 400, step: 1, def: 250, unit: 'mm', help: 'Anycubic Kobra S1: 250 mm. Se la mensola è più grande si divide in pezzi uniti da perni.' },
+        { sec: 'Stampa', id: 'stampa', label: 'Orientamento', type: 'select', def: 'sdraiata', show: p => p.tipo !== 'piatta' && p.forma === 'dritta', options: [['sdraiata', 'Sdraiata (piano sul piatto)'], ['piedi', 'In piedi (sulla faccia di taglio)']],
+          help: 'Sdraiata è la più semplice. In piedi gli strati seguono il profilo e lo schienale regge di più, ma i pezzi sono alti (al massimo quanto il piatto) e serve il brim.' },
+        { sec: 'Stampa', id: 'gioco', label: 'Gioco dei perni', type: 'num', min: 0, max: 0.5, step: 0.05, def: 0.15, unit: 'mm', help: 'Per lato, nei fori dei perni. Se non entrano aumentalo, se ballano diminuiscilo.' },
+      ],
+    },
     gancio: {
       label: 'Gancio',
       params: [
@@ -1187,7 +1222,7 @@
     { id: 'animali', title: 'Animali', cat: 'Accessori', desc: 'Medagliette per i collari di cani e gatti: osso, cuore, tondo, tondo con la zampa e altre forme, nome davanti e telefono dietro, a filo colorati o incisi; foro per l\'anellino, asola o fessure per far passare il collare.', modes: ['collare'], thumb: 'collare' },
     { id: 'vasi', title: 'Vasi', cat: 'Casa e giardino', desc: 'Vasi e fioriere per aromatiche, normali con sottovaso o autoirriganti.', modes: ['vaso'], thumb: 'vaso' },
     { id: 'barattoli', title: 'Barattoli', cat: 'Casa e giardino', desc: 'Barattoli tondi con tappo a vite: filetto grosso che si chiude con un giro solo, cinque misure o le tue, scritta, loghi e il tuo SVG sul tappo. Senza supporti.', modes: ['barattolo'], thumb: 'barattolo' },
-    { id: 'supporti', title: 'Reggimensole e ganci', cat: 'Casa e giardino', desc: 'Squadre per mensole con rinforzo e viti, ganci a muro, appendiabiti, ganci sopra porta, per tubi e a S.', modes: ['mensola', 'gancio'], thumb: 'gancio' },
+    { id: 'supporti', title: 'Mensole, reggimensole e ganci', cat: 'Casa e giardino', desc: 'Mensole tipo MOSSLANDA con schienale e viti in alto, o piatte, in tante forme e divise in pezzi col carico massimo calcolato; squadre per mensole con rinforzo e viti, ganci a muro, appendiabiti, ganci sopra porta, per tubi e a S.', modes: ['ripiano', 'mensola', 'gancio'], thumb: 'gancio' },
     { id: 'tubi', title: 'Tubi e guarnizioni', cat: 'Casa e giardino', desc: 'Raccordi per tubi, fontane e irrigazione con filetto gas da 1/8" a 2", portagomma e incastro con O-ring per le fontane, dritti, a gomito, a T, a Y e tappi; O-ring AS568, anelli e guarnizioni piatte da stampare in TPU.', modes: ['raccordo', 'oring'], thumb: 'raccordo' },
     { id: 'powerbank', title: 'Powerbank', cat: 'Elettronica', desc: 'Scatola per un powerbank fai-da-te: celle 18650 con contatti a molla come le pile, quattro schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste.', modes: ['powerbank'], thumb: 'powerbank' },
     { id: 'schede', title: 'Box schede ESP', cat: 'Elettronica', desc: 'Scatola per un processore ESP e i suoi moduli, in fila sul fondo nei loro alloggi, piedini in su, USB che esce dalla parete. In costruzione, un passo alla volta.', modes: ['schede'], thumb: 'schede' },
@@ -1800,9 +1835,58 @@
     }
     return units;
   }
+  // pezzi grandi (res.bed = lato del piatto): ogni pezzo su un piatto, a file, quanti ce ne stanno; piatti in griglia come in Taglia
+  function packPlates(parts, bed) {
+    const units = printUnits(parts), gap = 8, M = 3, plates = [];
+    const dims = (u) => [u.max[0] - u.min[0], u.max[1] - u.min[1]];
+    const put = (pl, u) => {
+      const [w, d] = dims(u);
+      for (const r of pl.rows) if (r.x + w <= bed - M && d <= r.h) { u.lx = r.x; u.ly = r.y; r.x += w + gap; return true; }
+      const y = pl.rows.length ? pl.rows[pl.rows.length - 1].y + pl.rows[pl.rows.length - 1].h + gap : M;
+      if (y + d > bed - M + 1e-6 && pl.rows.length) return false;
+      pl.rows.push({ y, h: d, x: M + w + gap }); u.lx = M; u.ly = y; return true;
+    };
+    for (const u of [...units].sort((a, b) => dims(b)[1] - dims(a)[1] || dims(b)[0] - dims(a)[0])) {
+      let pl = plates.find(q => put(q, u));
+      if (!pl) { pl = { rows: [], i: plates.length }; plates.push(pl); put(pl, u); }
+      u.plate = pl.i;
+    }
+    const n = plates.length, v = Math.sqrt(n), cols = v > Math.round(v) ? Math.round(v) + 1 : Math.round(v);
+    for (const u of units) {
+      const ox = (u.plate % cols) * bed * 1.2, oy = -Math.floor(u.plate / cols) * bed * 1.2;
+      u.tx = ox + u.lx - u.min[0]; u.ty = oy + u.ly - u.min[1]; u.tz = -u.min[2];
+    }
+    return { units, n };
+  }
+  // 3MF con i piatti nel formato di Bambu Studio (lo leggono Anycubic Slicer Next, Bambu Studio e OrcaSlicer), come quello di Taglia
+  function build3MFPlates(res, title) {
+    const { units, n } = packPlates(res.parts, res.bed);
+    const uuid = (a, b) => `${a.toString(16).padStart(8, '0')}-5353-4c03-9d28-${b.toString(16).padStart(12, '0')}`;
+    const NS = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"', BNS = 'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"';
+    const meshXML = (mesh) => { const { pos, tri } = mesh, o = ['<mesh><vertices>']; for (let k = 0; k < pos.length; k += 3) o.push(`<vertex x="${n4(pos[k])}" y="${n4(pos[k + 1])}" z="${n4(pos[k + 2])}"/>`); o.push('</vertices><triangles>'); for (let k = 0; k < tri.length; k += 3) o.push(`<triangle v1="${tri[k]}" v2="${tri[k + 1]}" v3="${tri[k + 2]}"/>`); o.push('</triangles></mesh>'); return o.join(''); };
+    const files = [], rootObjs = [], items = [], cfg = [], plates = Array.from({ length: n }, () => []);
+    let id = 0;
+    units.forEach((u, i) => {
+      const path = `3D/Objects/object_${i + 1}.model`, mids = u.members.map(() => ++id), oid = ++id;
+      files.push([path, `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS} ${BNS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n${u.members.map((m, k) => `  <object id="${mids[k]}" p:UUID="${uuid(i + 1, 10 + k)}" type="model">${meshXML(m.mesh)}</object>`).join('\n')}\n </resources>\n <build/>\n</model>`]);
+      rootObjs.push(`  <object id="${oid}" p:UUID="${uuid(i + 1, 2)}" type="model">\n   <components>\n${mids.map((m, k) => `    <component p:path="/${path}" objectid="${m}" p:UUID="${uuid(i + 1, 100 + k)}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`).join('\n')}\n   </components>\n  </object>`);
+      items.push(`  <item objectid="${oid}" p:UUID="${uuid(i + 1, 4)}" transform="1 0 0 0 1 0 0 0 1 ${n4(u.tx)} ${n4(u.ty)} ${n4(u.tz)}" printable="1"/>`);
+      cfg.push(`  <object id="${oid}">\n    <metadata key="name" value="${esc(u.name)}"/>\n    <metadata key="extruder" value="1"/>\n${u.members.map((m, k) => `    <part id="${mids[k]}" subtype="normal_part">\n      <metadata key="name" value="${esc(m.part.name)}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>`).join('\n')}\n  </object>`);
+      plates[u.plate].push(oid);
+    });
+    let ident = 100;
+    const cfgPlates = plates.map((ids, k) => `  <plate>\n    <metadata key="plater_id" value="${k + 1}"/>\n    <metadata key="plater_name" value="Piatto ${k + 1}"/>\n    <metadata key="locked" value="false"/>\n${ids.map(o => `    <model_instance>\n      <metadata key="object_id" value="${o}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${ident++}"/>\n    </model_instance>`).join('\n')}\n  </plate>`);
+    const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS} ${BNS}>\n <metadata name="Application">BambuStudio-02.00.00.00</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Designer">SP Lab</metadata>\n <metadata name="CreationDate">${new Date().toISOString().slice(0, 10)}</metadata>\n <resources>\n${rootObjs.join('\n')}\n </resources>\n <build p:UUID="${uuid(0, 5)}">\n${items.join('\n')}\n </build>\n</model>`;
+    const rels = (list) => `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n${list.join('\n')}\n</Relationships>`;
+    const ct = `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="config" ContentType="text/xml"/>\n</Types>`;
+    return zip([['[Content_Types].xml', ct], ['_rels/.rels', rels([' <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'])], ['3D/3dmodel.model', model],
+      ['3D/_rels/3dmodel.model.rels', rels(files.map(([pth], i) => ` <Relationship Target="/${pth}" Id="rel-${i + 1}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>`))], ...files,
+      ['Metadata/model_settings.config', `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${cfg.join('\n')}\n${cfgPlates.join('\n')}\n</config>\n`]]);
+  }
   const n4 = (v) => { const s = (Math.round(v * 10000) / 10000).toString(); return s === '-0' ? '0' : s; };
   const hex8 = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c.toUpperCase() + 'FF' : '#808080FF');
   function build3MF(res, title) {
+    if (res.bed && !res.parts.some(p => p.color)) return build3MFPlates(res, title);
     const units = layoutForPrint(res.parts);
     // colori come materiali base: gli slicer li mostrano e li propongono come filamenti
     const colors = [...new Set(units.flatMap(u => u.members.map(m => m.part.color)).filter(Boolean))];
@@ -1949,6 +2033,7 @@ ${build}</build>
     if (state.mode === 'tennis') return `antivibrazione-tennis_${v.modello}${v.modello === 'bottone' ? '_' + v.forma : ''}${nm}`;
     if (state.mode === 'padel') return `antivibrazione-padel_${v.tipo}_${String(v.foro).replace('.', ',')}mm${nm}`;
     const mis = v.misura === 'custom' ? `M${String(v.diam).replace('.', ',')}x${String(v.passo).replace('.', ',')}` : v.misura;
+    if (state.mode === 'ripiano') return `mensola_${v.tipo === 'piatta' ? 'piatta' : 'schienale'}_${v.forma}_${v.forma === 'angolare' ? v.lunghezza + '+' + v.lunghezza2 : v.lunghezza}x${v.forma === 'quarto' ? v.lunghezza : v.profondita}`;
     if (state.mode === 'mensola') return `reggimensola_${v.profondita}x${v.altezza}_${v.tipo}`;
     if (state.mode === 'gancio') return v.tipo === 'porta' && v.prova ? 'gancio_porta_prova' : `gancio_${v.tipo}${v.tipo === 'muro' || v.tipo === 'porta' ? '_' + v.numero : ''}`;
     if (state.mode === 'vite') return `vite_${mis}x${v.lunghezza}_${v.testa}`;

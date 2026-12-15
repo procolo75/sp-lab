@@ -18,7 +18,7 @@ Non serve installare niente e non serve internet: è un'unica pagina HTML, con m
 
 ## Cosa puoi generare
 
-La pagina iniziale mostra un riquadro per ogni generatore, tre per riga, con la categoria scritta sopra il titolo. Alcuni riquadri raccolgono più generatori, che trovi come schede in alto: Natale (pallina, pallina a spirale, palla piatta, decorazione, albero, stella, bastoncino, casetta, lanterna kit, albero kit, lanterna, formina), Gridfinity (contenitore, cassettiera, base), Reggimensole e ganci (reggimensola, gancio), Tubi e guarnizioni (raccordi, O-ring), Antivibrazione (tennis, padel) e Viti e bulloni (vite, bullone, perno).
+La pagina iniziale mostra un riquadro per ogni generatore, tre per riga, con la categoria scritta sopra il titolo. Alcuni riquadri raccolgono più generatori, che trovi come schede in alto: Natale (pallina, pallina a spirale, palla piatta, decorazione, albero, stella, bastoncino, casetta, lanterna kit, albero kit, lanterna, formina), Gridfinity (contenitore, cassettiera, base), Mensole, reggimensole e ganci (mensola, reggimensola, gancio), Tubi e guarnizioni (raccordi, O-ring), Antivibrazione (tennis, padel) e Viti e bulloni (vite, bullone, perno).
 
 | Generatore | Cos'è | Parti nel file |
 |---|---|---|
@@ -41,6 +41,7 @@ La pagina iniziale mostra un riquadro per ogni generatore, tre per riga, con la 
 | **Rack telefoni** | Rack a fessure per riporre telefoni e tablet, con spessori diversi per ogni fessura | 1 |
 | **Cover telefono** | Cover per gli iPhone dal 12 al 17 (misure dei disegni Apple), OnePlus Nord, Motorola Edge 60 Neo o per qualsiasi telefono con le tue misure: TPU o PLA/PETG a scatto, cavalletto, scritta e il tuo SVG sul retro | 1, più copertura della fotocamera e cavalletto |
 | **Vasi** | Vasi per piante aromatiche: tondi, quadrati, esagonali o fioriera a scomparti; normali con sottovaso oppure autoirriganti | da 1 a 5 |
+| **Mensola** | Mensola tipo IKEA MOSSLANDA (schienale che sale sopra il piano con le viti in alto, labbro e scanalatura per le cornici) oppure piatta da appoggiare sui reggimensola; dritta, con gli angoli tondi, ad arco, ad angolo o a quarto di cerchio; carico massimo calcolato da misure e materiale; divisa in pezzi se non sta nel piatto | da 1 a quanti servono, più i perni |
 | **Reggimensola** | Squadra per mensole con rinforzo a triangolo (pieno o traforato), puntone, raccordo curvo o arco, viti svasate e labbro antiscivolo | quante ne vuoi |
 | **Gancio** | Gancio a muro o appendiabiti con più ganci, sopra porta o anta, per tubo o bastone, a S; fissaggio a viti, biadesivo o magneti | 1 |
 | **Powerbank** | Scatola per un powerbank fai-da-te: portapile già pronto (o contatti a molla), cinque schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste con scritta, loghi e il tuo SVG | scatola e coperchio (anche a colori) |
@@ -221,9 +222,19 @@ In ogni scritta puoi mettere il **viso** e il **viso di Natale** (con cappello d
   - cestello pescante forato, separato, che porta l'acqua alle radici.
 - Il programma calcola **litri di terra** e **millilitri di riserva d'acqua**.
 
-### Reggimensole e ganci
+### Mensole, reggimensole e ganci
 ![Reggimensole e ganci](docs/img/supporti.png)
-Si stampano **sdraiati sul fianco**: gli strati seguono il profilo, così la squadra non si apre e il gancio non si spezza lungo gli strati.
+
+- **Mensola:**
+  - *con schienale da avvitare*, come la MOSSLANDA di IKEA: lo schienale sale sopra il piano e le viti al muro stanno lì in alto, svasate, coperte da quadri e libri; un raccordo curvo unisce piano e schienale. Oppure *piatta*, solo il piano, da appoggiare sui reggimensola della scheda accanto;
+  - pianta dritta, con gli angoli davanti arrotondati, col davanti ad arco, ad angolo su due muri (con lo schienale su tutti e due) o a quarto di cerchio nell'angolo;
+  - lunghezza, profondità, spessore del piano; altezza e spessore dello schienale, viti per pezzo e diametro;
+  - *labbro* davanti (altezza e spessore), anche sui lati (portaspezie), e la *scanalatura* dietro il labbro dove si appoggia il fondo delle cornici;
+  - se non sta nel piatto si divide in pezzi uguali: con lo schienale ogni pezzo ha le sue viti, la piatta mette un reggimensola sotto ogni giunto. I pezzi si allineano con perni tondi stampati a parte (fori ciechi con gioco regolabile). Il 3MF ha un piatto per pezzo (Anycubic Slicer Next, Bambu Studio, OrcaSlicer);
+  - **carico massimo** dal materiale (PLA, PETG, ABS/ASA, PLA-CF, PETG-CF, PA-CF) e dalle misure, per pesi che restano anni (resistenza ridotta per lo scorrimento): con lo schienale conta il piano all'attacco, lo schienale (sdraiata la piega apre gli strati), le viti nel muro (cemento, forato, legno, cartongesso) e quanto si abbassa la punta; la piatta è calcolata come trave sui reggimensola, con i giunti come cerniere, e dice quanto porta ogni reggimensola. Il riquadro misure dice anche cosa cede per primo e il peso massimo in un punto;
+  - si stampa sdraiata (piano sul piatto) senza supporti; la dritta con lo schienale anche in piedi, sulla faccia di taglio, dove lo schienale regge di più.
+
+Reggimensole e ganci si stampano **sdraiati sul fianco**: gli strati seguono il profilo, così la squadra non si apre e il gancio non si spezza lungo gli strati.
 
 - **Reggimensola:**
   - profondità (sotto la mensola), altezza sul muro, larghezza e spessore;
@@ -480,6 +491,7 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── geom.js     geometria dei generatori (filetti compresi)
 │   ├── natale.js   generatori di Natale: forme, scritte, colori
 │   ├── supporti.js reggimensole e ganci
+│   ├── mensole.js  mensole tipo MOSSLANDA o piatte, pezzi, perni e carico massimo
 │   ├── cover.js    cover per telefoni
 │   ├── telefoni.js misure dei telefoni per le cover
 │   ├── gusci.js    cover già fatte usate così come sono (generato da assets/)
