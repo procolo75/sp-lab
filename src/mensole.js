@@ -176,18 +176,6 @@
       let whole = U3(parts3);
       whole = reg(whole.intersect(EXTZ(pl.cs, -1, tp + Math.max(hS, hl) + 1)));
       if (groove) whole = sub(whole, EXTZ(groove, tp - gd, tp + 1));
-      // foro per i fili al centro dello schienale (muro principale), nella fascia sopra il raccordo
-      let cable = null;
-      if (sch && p.foroFili) {
-        const want = +p.dFili / 2, zA = tp + rf + 1.5, zB = tp + hS - 3, rc = Math.min(want, (zB - zA) / 2);
-        if (rc < 2) notes.push('Schienale troppo basso per il foro dei fili: alzalo o riduci il raccordo');
-        else {
-          if (rc < want - 0.05) notes.push(`~Foro per i fili ridotto a Ø ${fmt(2 * rc)} mm: più grande non ci sta nello schienale sopra il raccordo`);
-          cable = { x: pl.walls[0][1] / 2, z: (zA + zB) / 2, r: rc };
-          whole = sub(whole, reg(reg(reg(Manifold.cylinder(tb + rf + 2, rc, rc, 48)).rotate([-90, 0, 0])).translate([cable.x, -1, cable.z])));
-        }
-      }
-
       // ---- tagli: pezzi che stanno nel piatto ----
       const u = bed - 10, Ztot = tp + Math.max(hS, hl);
       let cutsX = [], cutsY = [];
@@ -210,6 +198,27 @@
       };
       let supX = null, supY = null;
       if (!sch) { supX = supportsOf(pl.X, cutsX); if (pl.walls.length > 1 || pl.quarter) supY = supportsOf(pl.Y, cutsY); }
+
+      // passacavi: foro (o asola lungo il muro) che attraversa il piano dall'alto in basso, al centro della lunghezza,
+      // subito davanti allo schienale (o a metà profondità): il filo sale da sotto la mensola
+      let cable = null;
+      if (p.passacavi) {
+        const r = +p.dFili / 2, sl = Math.max(0, +p.asola || 0), Dw = pl.arms[0].depth;
+        const yMin = (sch ? tb : 0) + r + 2;
+        const yc = p.posFili === 'centro' ? Math.max(yMin, Dw / 2) : yMin;
+        // a metà del pezzo più vicino al centro (non su un giunto) e lontano dai reggimensola
+        const Lw = pl.walls[0][1], ed = [0, ...cutsX.filter(c => c < Lw), Lw];
+        let xc = Lw / 2, best = Infinity;
+        for (let i = 0; i < ed.length - 1; i++) { const m = (ed[i] + ed[i + 1]) / 2; if (Math.abs(m - Lw / 2) < best - 1e-6) { best = Math.abs(m - Lw / 2); xc = m; } }
+        const clr = r + sl / 2 + 20;
+        for (const sx of supX || []) if (Math.abs(sx - xc) < clr) xc = sx + (xc >= sx ? clr : -clr);
+        if (yc + r > Dw - (hl > 0 ? lt : 0) - 2) notes.push('Mensola troppo poco profonda per il passacavi: riduci il diametro');
+        else {
+          const sh = sl > 0 ? R2(CrossSection.hull([C2(xc - sl / 2, yc, r, 48), C2(xc + sl / 2, yc, r, 48)])) : C2(xc, yc, r, 48);
+          cable = { x: xc, y: yc, r, sl };
+          whole = sub(whole, EXTZ(sh, -1, tp + rf + 2));
+        }
+      }
 
       // celle della griglia di tagli → pezzi
       const xs = [-1, ...cutsX, pl.X + 1], ys = [-1, ...cutsY, pl.Y + 1], cells = [];
@@ -267,8 +276,6 @@
           if (pl.quarter || p.forma === 'angolare') lo = Math.max(lo, tb + rf + dk);   // lontano dall'angolo
           const at = k === 1 ? [(lo + hi) / 2] : Array.from({ length: k }, (_, i) => lo + (hi - lo) * i / (k - 1));
           for (let v of at) {
-            // lontano dal foro dei fili: la vite si sposta di lato, se nel pezzo non c'è posto si toglie
-            if (cable && ax === 'x') { const gap = cable.r + dk / 2 + 3; if (Math.abs(v - cable.x) < gap) { v = cable.x + (v < cable.x ? -gap : gap); if (v < a0 + dk / 2 + 3 || v > a1 - dk / 2 - 3) v = cable.x + (v < cable.x ? gap : -gap); if (v < a0 + dk / 2 + 3 || v > a1 - dk / 2 - 3) continue; } }
             if (!nearCut(v) || k === 1) scr.push(ax === 'x' ? screwX(v) : SWAP(screwX(v)));
           }
         }
@@ -385,7 +392,8 @@
       // ---- scheda ----
       const formaN = { dritta: 'dritta', tonda: 'angoli tondi', curva: 'davanti ad arco', angolare: 'ad angolo', quarto: 'quarto di cerchio' }[p.forma] || 'dritta';
       info.push(['Mensola', `${formaN}, ${p.forma === 'angolare' ? `${fmt(L)} + ${fmt(+p.lunghezza2)} mm sui due muri` : p.forma === 'quarto' ? `${fmt(L)} mm per lato` : `lunga ${fmt(L)} mm`}, profonda ${fmt(pl.depthMax)} mm, piano ${fmt(tp)} mm${hl > 0 ? `, labbro ${fmt(hl)} mm${groove ? ' con scanalatura' : ''}` : ''}`]);
-      if (sch) info.push(['Schienale', `sale ${fmt(hS)} mm sopra il piano, spesso ${fmt(tb)} mm; ${nScrews} viti Ø ${fmt(d)} mm${p.svasati ? ' a testa svasata' : ''}, a ${fmt(zs - tp)} mm sopra il piano: le copre quello che appoggi${cable ? `. Foro per i fili Ø ${fmt(2 * cable.r)} mm al centro, a ${fmt(cable.z - tp)} mm sopra il piano` : ''}`]);
+      if (sch) info.push(['Schienale', `sale ${fmt(hS)} mm sopra il piano, spesso ${fmt(tb)} mm; ${nScrews} viti Ø ${fmt(d)} mm${p.svasati ? ' a testa svasata' : ''}, a ${fmt(zs - tp)} mm sopra il piano: le copre quello che appoggi`]);
+      if (cable) info.push(['Passacavi', `${cable.sl > 0 ? `asola ${fmt(cable.sl + 2 * cable.r)} × ${fmt(2 * cable.r)} mm` : `foro Ø ${fmt(2 * cable.r)} mm`} nel piano, a ${fmt(cable.x)} mm dall'estremo sinistro, ${p.posFili === 'centro' ? 'a metà profondità' : 'subito davanti allo schienale'}: il filo sale da sotto la mensola`]);
       else info.push(['Montaggio', 'appoggiata sui reggimensola (generatore Reggimensola). Le loro viti sotto la mensola entrano nel piano: usa viti corte, al massimo ' + fmt(tp - 2) + ' mm dentro']);
       info.push(['Carico massimo', `${kgs(Qmax)} kg distribuiti su tutta la mensola (${kgs(qmm * 1000)} kg al metro), in ${mat.name}. Cede prima ${why}`]);
       for (const l of loadLines) info.push(l);
