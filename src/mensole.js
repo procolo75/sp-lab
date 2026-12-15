@@ -206,17 +206,24 @@
         const r = +p.dFili / 2, sl = Math.max(0, +p.asola || 0), Dw = pl.arms[0].depth;
         const yMin = (sch ? tb : 0) + r + 2;
         const yc = p.posFili === 'centro' ? Math.max(yMin, Dw / 2) : yMin;
-        // a metà del pezzo più vicino al centro (non su un giunto) e lontano dai reggimensola
-        const Lw = pl.walls[0][1], ed = [0, ...cutsX.filter(c => c < Lw), Lw];
-        let xc = Lw / 2, best = Infinity;
-        for (let i = 0; i < ed.length - 1; i++) { const m = (ed[i] + ed[i + 1]) / 2; if (Math.abs(m - Lw / 2) < best - 1e-6) { best = Math.abs(m - Lw / 2); xc = m; } }
+        // a metà dei pezzi (mai su un giunto) e lontano dai reggimensola: uno al centro, uno per pezzo o su un pezzo a scelta
+        const Lw = pl.walls[0][1], ed = [0, ...cutsX.filter(c => c < Lw), Lw], mids = ed.slice(1).map((e, i) => (ed[i] + e) / 2);
+        let xcs;
+        if (p.fiDove === 'tutti') xcs = mids;
+        else if (p.fiDove === 'pezzo') {
+          const k = Math.max(1, p.fiPezzo | 0);
+          if (k > mids.length) notes.push(`~La mensola ha ${mids.length === 1 ? 'un pezzo solo' : mids.length + ' pezzi'}: passacavi sul pezzo ${mids.length}`);
+          xcs = [mids[Math.min(k, mids.length) - 1]];
+        } else xcs = [mids.reduce((b, m) => (Math.abs(m - Lw / 2) < Math.abs(b - Lw / 2) - 1e-6 ? m : b))];
         const clr = r + sl / 2 + 20;
-        for (const sx of supX || []) if (Math.abs(sx - xc) < clr) xc = sx + (xc >= sx ? clr : -clr);
+        xcs = xcs.map(xc => { for (const sx of supX || []) if (Math.abs(sx - xc) < clr) xc = sx + (xc >= sx ? clr : -clr); return xc; });
         if (yc + r > Dw - (hl > 0 ? lt : 0) - 2) notes.push('Mensola troppo poco profonda per il passacavi: riduci il diametro');
         else {
-          const sh = sl > 0 ? R2(CrossSection.hull([C2(xc - sl / 2, yc, r, 48), C2(xc + sl / 2, yc, r, 48)])) : C2(xc, yc, r, 48);
-          cable = { x: xc, y: yc, r, sl };
-          whole = sub(whole, EXTZ(sh, -1, tp + rf + 2));
+          cable = { xs: xcs, y: yc, r, sl };
+          for (const xc of xcs) {
+            const sh = sl > 0 ? R2(CrossSection.hull([C2(xc - sl / 2, yc, r, 48), C2(xc + sl / 2, yc, r, 48)])) : C2(xc, yc, r, 48);
+            whole = sub(whole, EXTZ(sh, -1, tp + rf + 2));
+          }
         }
       }
 
@@ -393,8 +400,8 @@
       const formaN = { dritta: 'dritta', tonda: 'angoli tondi', curva: 'davanti ad arco', angolare: 'ad angolo', quarto: 'quarto di cerchio' }[p.forma] || 'dritta';
       info.push(['Mensola', `${formaN}, ${p.forma === 'angolare' ? `${fmt(L)} + ${fmt(+p.lunghezza2)} mm sui due muri` : p.forma === 'quarto' ? `${fmt(L)} mm per lato` : `lunga ${fmt(L)} mm`}, profonda ${fmt(pl.depthMax)} mm, piano ${fmt(tp)} mm${hl > 0 ? `, labbro ${fmt(hl)} mm${groove ? ' con scanalatura' : ''}` : ''}`]);
       if (sch) info.push(['Schienale', `sale ${fmt(hS)} mm sopra il piano, spesso ${fmt(tb)} mm; ${nScrews} viti Ø ${fmt(d)} mm${p.svasati ? ' a testa svasata' : ''}, a ${fmt(zs - tp)} mm sopra il piano: le copre quello che appoggi`]);
-      if (cable) info.push(['Passacavi', `${cable.sl > 0 ? `asola ${fmt(cable.sl + 2 * cable.r)} × ${fmt(2 * cable.r)} mm` : `foro Ø ${fmt(2 * cable.r)} mm`} nel piano, a ${fmt(cable.x)} mm dall'estremo sinistro, ${p.posFili === 'centro' ? 'a metà profondità' : 'subito davanti allo schienale'}: il filo sale da sotto la mensola`]);
       else info.push(['Montaggio', 'appoggiata sui reggimensola (generatore Reggimensola). Le loro viti sotto la mensola entrano nel piano: usa viti corte, al massimo ' + fmt(tp - 2) + ' mm dentro']);
+      if (cable) info.push(['Passacavi', `${cable.xs.length > 1 ? cable.xs.length + ' ' : ''}${cable.sl > 0 ? `asol${cable.xs.length > 1 ? 'e' : 'a'} ${fmt(cable.sl + 2 * cable.r)} × ${fmt(2 * cable.r)} mm` : `for${cable.xs.length > 1 ? 'i' : 'o'} Ø ${fmt(2 * cable.r)} mm`} nel piano${cable.xs.length > 1 ? ', uno per pezzo,' : ''} a ${cable.xs.map(x => fmt(x)).join(', ')} mm dall'estremo sinistro, ${p.posFili === 'centro' ? 'a metà profondità' : 'subito davanti allo schienale'}: il filo sale da sotto la mensola`]);
       info.push(['Carico massimo', `${kgs(Qmax)} kg distribuiti su tutta la mensola (${kgs(qmm * 1000)} kg al metro), in ${mat.name}. Cede prima ${why}`]);
       for (const l of loadLines) info.push(l);
       info.push(['Calcolo', `per carichi che restano anni: resistenza del ${mat.name} ridotta a ${fmt(sa)} MPa (scorrimento), stampata con 4 perimetri e riempimento al 40% o più`]);

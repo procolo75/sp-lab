@@ -817,9 +817,11 @@
         { sec: 'Davanti', id: 'larghScan', label: 'Larghezza scanalatura', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
         { sec: 'Davanti', id: 'profScan', label: 'Profondità scanalatura', type: 'num', min: 1, max: 10, step: 0.5, def: 3, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
         { sec: 'Davanti', id: 'distScan', label: 'Distanza dal labbro', type: 'num', min: 0, max: 60, step: 1, def: 8, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
-        { sec: 'Passacavi', id: 'passacavi', label: 'Foro per i fili', type: 'bool', def: false, help: 'Un foro nel piano, a metà lunghezza, per far salire un filo da sotto la mensola (lampada, caricatore, presa sotto).' },
+        { sec: 'Passacavi', id: 'passacavi', label: 'Foro per i fili', type: 'bool', def: false, help: 'Un foro nel piano per far salire un filo da sotto la mensola (lampada, caricatore, presa sotto). Sta a metà di un pezzo, mai su un giunto.' },
         { sec: 'Passacavi', id: 'dFili', label: 'Diametro', type: 'num', min: 5, max: 60, step: 1, def: 12, unit: 'mm', show: p => p.passacavi, help: 'Per far passare anche la spina misurala: USB circa 15 mm, spina italiana circa 25.' },
         { sec: 'Passacavi', id: 'asola', label: 'Allungato (asola)', type: 'num', min: 0, max: 100, step: 1, def: 0, unit: 'mm', show: p => p.passacavi, help: 'Di quanto si allunga lungo il muro: 0 = foro tondo. Un\'asola fa passare spine larghe o più fili.' },
+        { sec: 'Passacavi', id: 'fiDove', label: 'Su quali pezzi', type: 'select', def: 'centro', show: p => p.passacavi, options: [['centro', 'Uno solo, al centro'], ['tutti', 'Uno su ogni pezzo'], ['pezzo', 'Su un pezzo a scelta']], help: 'Quando la mensola è divisa in più pezzi (più piatti). Il foro sta sempre a metà del pezzo, mai su un giunto.' },
+        { sec: 'Passacavi', id: 'fiPezzo', label: 'Pezzo numero', type: 'int', min: 1, max: 20, def: 1, show: p => p.passacavi && p.fiDove === 'pezzo', help: 'Contando da sinistra, guardando la mensola dalla stanza: il pezzo 1 è quello a sinistra.' },
         { sec: 'Passacavi', id: 'posFili', label: 'Posizione', type: 'select', def: 'muro', show: p => p.passacavi, options: [['muro', 'Vicino al muro'], ['centro', 'A metà profondità']], help: 'Vicino al muro il filo resta nascosto dietro gli oggetti.' },
         { sec: 'Carico', id: 'materiale', label: 'Materiale', type: 'select', def: 'pla', options: [['pla', 'PLA'], ['petg', 'PETG'], ['abs', 'ABS / ASA'], ['placf', 'PLA-CF'], ['petgcf', 'PETG-CF'], ['pacf', 'Nylon PA-CF']],
           help: 'Il carico massimo è per pesi che restano lì anni (la plastica sotto carico si deforma piano piano): conta lo scorrimento, non solo la rottura. PLA in casa va bene; vicino a termosifoni o al sole meglio PETG o ASA.' },
@@ -1675,13 +1677,57 @@
   const real = (parts) => parts.filter(p => p.role !== 'ghost' && p.role !== 'model');
   let fitted = null;
   let capIndex = 0, caps = [];
+  // pezzi grandi divisi sui piatti (res.bed): la vista può mostrare la mensola montata, tutti i piatti o un piatto solo,
+  // con i pezzi già girati come si stampano e il quadrato del piatto in azzurro
+  let plateView = 'montata';
+  function plateParts(res) {
+    const wrap = $('#plateWrap'), sel = $('#plateSel');
+    if (!res.bed) { wrap.hidden = true; return res.parts; }
+    const { units, n } = packPlates(res.parts, res.bed);
+    if (plateView !== 'montata' && plateView !== 'tutti' && +plateView >= n) plateView = 'montata';
+    const names = Array.from({ length: n }, (_, k) => units.filter(u => u.plate === k).map(u => u.name.replace(/^Mensola pezzo /, 'pezzo ').replace(/^Perni.*/, 'perni')).join(' + '));
+    sel.innerHTML = [['montata', 'Montata'], ...(n > 1 ? [['tutti', `Tutti i piatti (${n})`]] : []), ...names.map((t, k) => [String(k), `Piatto ${k + 1}: ${t}`])]
+      .map(([v, t]) => `<option value="${v}"${v === String(plateView) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+    wrap.hidden = tool !== 'gen';
+    if (plateView === 'montata') return res.parts;
+    const B = res.bed, cols = n > 1 ? (Math.sqrt(n) > Math.round(Math.sqrt(n)) ? Math.round(Math.sqrt(n)) + 1 : Math.round(Math.sqrt(n))) : 1;
+    const only = plateView === 'tutti' ? null : +plateView;
+    const cache = res._plates || (res._plates = new Map());
+    const shift = (mesh, dx, dy, dz, key) => {
+      if (cache.has(key)) return cache.get(key);
+      const pos = new Float32Array(mesh.pos.length);
+      for (let i = 0; i < pos.length; i += 3) { pos[i] = mesh.pos[i] + dx; pos[i + 1] = mesh.pos[i + 1] + dy; pos[i + 2] = mesh.pos[i + 2] + dz; }
+      const m = { pos, tri: mesh.tri, min: [mesh.min[0] + dx, mesh.min[1] + dy, mesh.min[2] + dz], max: [mesh.max[0] + dx, mesh.max[1] + dy, mesh.max[2] + dz], volume: mesh.volume, status: mesh.status };
+      cache.set(key, m); return m;
+    };
+    const out = [];
+    // un piatto solo: in origine; tutti: nella griglia dell'export
+    const org = (k) => (only === null ? [(k % cols) * B * 1.2, -Math.floor(k / cols) * B * 1.2] : [0, 0]);
+    units.forEach((u, i) => {
+      if (only !== null && u.plate !== only) return;
+      const [ox0, oy0] = [(u.plate % cols) * B * 1.2, -Math.floor(u.plate / cols) * B * 1.2], [ox, oy] = org(u.plate);
+      u.members.forEach((mb, j) => out.push({ name: mb.part.name, role: mb.part.role === 'pin' ? 'pin' : 'body', color: mb.part.color, mesh: shift(mb.mesh, u.tx - ox0 + ox, u.ty - oy0 + oy, u.tz, `${only}:${i}:${j}`) }));
+    });
+    for (let k = 0; k < n; k++) {
+      if (only !== null && k !== only) continue;
+      const [ox, oy] = org(k), key = `bed:${only}:${k}`;
+      if (!cache.has(key)) {
+        const pos = new Float32Array([ox, oy, -0.6, ox + B, oy, -0.6, ox + B, oy + B, -0.6, ox, oy + B, -0.6, ox, oy, -0.1, ox + B, oy, -0.1, ox + B, oy + B, -0.1, ox, oy + B, -0.1]);
+        const tri = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]);
+        cache.set(key, { pos, tri, min: [ox, oy, -0.6], max: [ox + B, oy + B, -0.1], volume: 0, status: 'NoError' });
+      }
+      out.push({ name: `Piatto ${k + 1}`, role: 'ghost', mesh: cache.get(key) });
+    }
+    return out;
+  }
   function showResult(res) {
     if (tool !== 'gen') { current = res; return; }          // con un altro strumento aperto si mostra al ritorno
     for (const c of [...modelGroup.children]) { modelGroup.remove(c); if (c.userData.cap) c.material.dispose(); }
     capIndex = 0; caps = [];
     current = res;
     let bb = new THREE.Box3(), bbAll = new THREE.Box3();
-    for (const part of res.parts) {
+    const shown = plateParts(res);
+    for (const part of shown) {
       const { flat, edges } = geomFor(part.mesh);
       const grp = new THREE.Group();
       const main = new THREE.Mesh(flat, materialFor(part));
@@ -1725,8 +1771,8 @@
     const size = bb.getSize(new THREE.Vector3());
     makeGrid(bbAll);
     makeDims();
-    const key = state.mode;
-    if (!fitted || fitted.key !== key || size.length() > fitted.len * 1.3 || size.length() < fitted.len / 1.5) { fitView(bbAll, res.view); fitted = { key, len: size.length() }; }
+    const key = state.mode + (res.bed ? ':' + plateView : '');
+    if (!fitted || fitted.key !== key || size.length() > fitted.len * 1.3 || size.length() < fitted.len / 1.5) { fitView(bbAll, res.bed && plateView !== 'montata' ? [0.35, -0.9, 1.1] : res.view); fitted = { key, len: size.length() }; }
     // info
     const info = $('#info');
     // Nota = qualcosa da cambiare (rosso, con il suggerimento). Le informazioni senza modifiche da fare iniziano con "~" e escono neutre come "Info"
@@ -2271,6 +2317,7 @@ ${build}</build>
   const showInfo = (on) => { state.info = on; $('#infoPanel').hidden = !on || tool !== 'gen'; save(); SPWB.refresh(); };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.info && !document.querySelector('dialog[open]')) showInfo(false); });
   showInfo(!!state.info);
+  $('#plateSel').addEventListener('change', (e) => { plateView = e.target.value; if (current) showResult(current); });
   const openIn = $('#open'); openIn.value = state.open;
   openIn.addEventListener('input', () => { state.open = +openIn.value; applyOpen(); save(); });
   const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -2349,6 +2396,7 @@ ${build}</build>
     modelGroup.visible = t === 'gen';
     $('#genPane').hidden = t !== 'gen'; $('#cutPane').hidden = t !== 'cut'; $('#texPane').hidden = t !== 'tex';
     $('#openWrap').hidden = t !== 'gen' || (state.mode !== 'cab' && state.mode !== 'lego');
+    $('#plateWrap').hidden = t !== 'gen' || !(current && current.bed);
     $('#infoPanel').hidden = t !== 'gen' || !state.info;
     $('#toolBar').innerHTML = ''; $('#sbInfo').textContent = '';
     renderer.clippingPlanes = t !== 'gen' && sectionOn ? [clipPlane] : [];
