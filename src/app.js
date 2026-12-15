@@ -810,6 +810,8 @@
         { sec: 'Schienale', id: 'viti', label: 'Viti per pezzo', type: 'int', min: 1, max: 6, def: 2, show: p => p.tipo !== 'piatta', help: 'Ogni pezzo si avvita da solo al muro (i pezzi corti sotto 70 mm ne hanno una).' },
         { sec: 'Schienale', id: 'vite', label: 'Diametro vite', type: 'num', min: 3, max: 6, step: 0.5, def: 4, unit: 'mm', show: p => p.tipo !== 'piatta' },
         { sec: 'Schienale', id: 'svasati', label: 'Fori svasati', type: 'bool', def: true, show: p => p.tipo !== 'piatta', help: 'Per viti a testa piana: la testa resta a filo e non tocca i quadri.' },
+        { sec: 'Schienale', id: 'foroFili', label: 'Foro per i fili', type: 'bool', def: false, show: p => p.tipo !== 'piatta', help: 'Un foro al centro dello schienale, dove poggia sul muro: per un filo che esce dal muro (presa, scatola) e va sulla mensola, per una lampada o un caricatore.' },
+        { sec: 'Schienale', id: 'dFili', label: 'Diametro foro', type: 'num', min: 5, max: 60, step: 1, def: 12, unit: 'mm', show: p => p.tipo !== 'piatta' && p.foroFili, help: 'Se non ci sta nello schienale sopra il raccordo si riduce da solo: alza lo schienale per farlo più grande.' },
         { sec: 'Davanti', id: 'labbro', label: 'Labbro davanti', type: 'num', min: 0, max: 80, step: 1, def: 12, unit: 'mm', help: 'Quanto sale il bordo davanti sopra il piano: tiene fermi quadri e libri. 0 = niente labbro.' },
         { sec: 'Davanti', id: 'spessoreLabbro', label: 'Spessore labbro', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 },
         { sec: 'Davanti', id: 'sponde', label: 'Labbro anche ai lati', type: 'bool', def: false, show: p => p.labbro > 0, help: 'Il bordo gira anche sulle estremità: niente cade di lato (portaspezie).' },
