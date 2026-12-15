@@ -127,7 +127,7 @@
 
     function ripiano(p) {
       const notes = [], info = [];
-      const sch = p.tipo !== 'piatta';
+      const sch = p.tipo !== 'piatta', malm = p.tipo === 'malmback';
       const pl = plan(p), L = pl.X;
       const tp = +p.spessore, mat = MAT[p.materiale] || MAT.pla;
       const tb = sch ? +p.spessoreSch : 0, hS = sch ? +p.altezzaSch : 0, rf = sch ? Math.min(+p.raccordo, hS - 2) : 0;
@@ -144,7 +144,7 @@
         lip = D(D(D(pl.cs, OFF(pl.cs, -lt)), wallZone), endZone);
         // contro il muro niente labbro (la piatta non ha schienale: si toglie la fascia del labbro)
         if (!sch) lip = D(lip, U(pl.walls.map(([ax, len]) => (ax === 'x' ? RECT(-1, -1, len + 1, lt + 0.01) : RECT(-1, -1, lt + 0.01, len + 1)))));
-        if (p.scanalatura) {
+        if (p.scanalatura && !malm) {
           const a = lt + +p.distScan, w = +p.larghScan;
           if (pl.rect && !p.sponde) groove = RECT(-1, pl.Y - a - w, pl.X + 1, pl.Y - a);
           else {
@@ -158,7 +158,38 @@
       const gd = Math.min(+p.profScan, tp - 3);
 
       // ---- solido intero ----
-      const parts3 = [EXTZ(pl.cs, 0, tp), lip && EXTZ(lip, tp - 0.01, tp + hl)];
+      // MALMBÄCK: il labbro si piega in fuori (come la lamiera), inclinato di inclLabbro gradi dalla verticale
+      const lean = malm && hl > 0 ? Math.tan(Math.max(0, Math.min(45, +p.inclLabbro || 0)) * Math.PI / 180) : 0;
+      let lipM = lip && EXTZ(lip, tp - 0.01, tp + hl);
+      if (lipM && lean > 1e-4) {
+        // bordi del contorno su cui sta il labbro (non i muri, non le estremità senza sponde), con la normale verso fuori
+        const segs = [];
+        const onWall = (mx, my, dx, dy) => pl.walls.some(([ax]) => (ax === 'x' ? Math.abs(my) < 0.5 && Math.abs(dy) < 1e-6 : Math.abs(mx) < 0.5 && Math.abs(dx) < 1e-6));
+        const onEnd = (mx, my, dx, dy) => !p.sponde && pl.ends.some(([k, v]) => (k === 'x0' ? Math.abs(mx) < 0.5 && Math.abs(dx) < 1e-6 : k === 'x1' ? Math.abs(mx - v) < 0.5 && Math.abs(dx) < 1e-6 : Math.abs(my - v) < 0.5 && Math.abs(dy) < 1e-6));
+        for (const pg of pl.cs.toPolygons()) {
+          let ar = 0; for (let i = 0; i < pg.length; i++) { const a = pg[i], b = pg[(i + 1) % pg.length]; ar += a[0] * b[1] - b[0] * a[1]; }
+          const sg = ar > 0 ? 1 : -1;
+          for (let i = 0; i < pg.length; i++) {
+            const a = pg[i], b = pg[(i + 1) % pg.length], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+            if (l < 1e-9) continue;
+            const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+            if (onWall(mx, my, dx, dy) || onEnd(mx, my, dx, dy)) continue;
+            segs.push({ a, dx, dy, l, n: [sg * dy / l, -sg * dx / l] });
+          }
+        }
+        const dist = (sgm, x, y) => { const t = Math.max(0, Math.min(1, ((x - sgm.a[0]) * sgm.dx + (y - sgm.a[1]) * sgm.dy) / (sgm.l * sgm.l))); return Math.hypot(x - sgm.a[0] - t * sgm.dx, y - sgm.a[1] - t * sgm.dy); };
+        lipM = reg(lipM.warp((v) => {
+          const h = v[2] - tp; if (h < 1e-3) return;
+          const near = segs.map(sgm => [dist(sgm, v[0], v[1]), sgm]).filter(([dd]) => dd <= lt * 1.5 + 0.5).sort((x, y) => x[0] - y[0]);
+          if (!near.length) return;
+          let n = near[0][1].n;
+          // angolo vivo (labbro anche ai lati): spostamento a mitra lungo le due normali
+          const other = near.find(([, sgm]) => sgm.n[0] * n[0] + sgm.n[1] * n[1] < 0.94);
+          if (other) { const m = other[1].n, c = 1 + n[0] * m[0] + n[1] * m[1]; n = [(n[0] + m[0]) / c, (n[1] + m[1]) / c]; }
+          v[0] += n[0] * h * lean; v[1] += n[1] * h * lean;
+        }));
+      }
+      const parts3 = [EXTZ(pl.cs, 0, tp)];
       if (sch) {
         for (const [ax, len] of pl.walls) {
           const back = I(RECT(0, 0, len, tb), ax === 'x' ? pl.cs : R2(RECT(0, 0, len, tb)));
@@ -175,11 +206,12 @@
       }
       let whole = U3(parts3);
       whole = reg(whole.intersect(EXTZ(pl.cs, -1, tp + Math.max(hS, hl) + 1)));
+      if (lipM) whole = union([whole, lipM]);
       if (groove) whole = sub(whole, EXTZ(groove, tp - gd, tp + 1));
       // ---- tagli: pezzi che stanno nel piatto ----
       const u = bed - 10, Ztot = tp + Math.max(hS, hl);
       let cutsX = [], cutsY = [];
-      const nX = Math.ceil(pl.X / (piedi ? bed - 4 : u)), nY = Math.ceil(pl.Y / u);
+      const out = hl * lean, nX = Math.ceil((pl.X + (p.sponde ? 2 * out : 0)) / (piedi ? bed - 4 : u)), nY = Math.ceil((pl.Y + out) / u);
       for (let i = 1; i < nX; i++) cutsX.push(pl.X * i / nX);
       for (let i = 1; i < nY; i++) cutsY.push(pl.Y * i / nY);
       if (piedi && (pl.Y > u || Ztot > u)) notes.push('~La sezione non sta nel piatto in piedi: stampala sdraiata');
@@ -228,7 +260,7 @@
       }
 
       // celle della griglia di tagli → pezzi
-      const xs = [-1, ...cutsX, pl.X + 1], ys = [-1, ...cutsY, pl.Y + 1], cells = [];
+      const xs = [-1000, ...cutsX, pl.X + 1000], ys = [-1000, ...cutsY, pl.Y + 1000], cells = [];
       for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < ys.length - 1; j++) {
         const m = reg(whole.intersect(box(xs[i], ys[j], -2, xs[i + 1], ys[j + 1], Ztot + 2)));
         if (m.volume() > 50) cells.push({ m, x0: Math.max(0, xs[i]), x1: Math.min(pl.X, xs[i + 1]), y0: Math.max(0, ys[j]), y1: Math.min(pl.Y, ys[j + 1]) });
@@ -398,7 +430,7 @@
 
       // ---- scheda ----
       const formaN = { dritta: 'dritta', tonda: 'angoli tondi', curva: 'davanti ad arco', angolare: 'ad angolo', quarto: 'quarto di cerchio' }[p.forma] || 'dritta';
-      info.push(['Mensola', `${formaN}, ${p.forma === 'angolare' ? `${fmt(L)} + ${fmt(+p.lunghezza2)} mm sui due muri` : p.forma === 'quarto' ? `${fmt(L)} mm per lato` : `lunga ${fmt(L)} mm`}, profonda ${fmt(pl.depthMax)} mm, piano ${fmt(tp)} mm${hl > 0 ? `, labbro ${fmt(hl)} mm${groove ? ' con scanalatura' : ''}` : ''}`]);
+      info.push(['Mensola', `${p.tipo === 'malmback' ? 'tipo MALMBÄCK, ' : p.tipo === 'schienale' ? 'tipo MOSSLANDA, ' : ''}${formaN}, ${p.forma === 'angolare' ? `${fmt(L)} + ${fmt(+p.lunghezza2)} mm sui due muri` : p.forma === 'quarto' ? `${fmt(L)} mm per lato` : `lunga ${fmt(L)} mm`}, profonda ${fmt(pl.depthMax)} mm, piano ${fmt(tp)} mm${hl > 0 ? `, labbro ${fmt(hl)} mm${groove ? ' con scanalatura' : ''}${lean > 1e-4 ? `, piegato in fuori di ${fmt(+p.inclLabbro)}° (sporge ${fmt(hl * lean)} mm)` : ''}` : ''}`]);
       if (sch) info.push(['Schienale', `sale ${fmt(hS)} mm sopra il piano, spesso ${fmt(tb)} mm; ${nScrews} viti Ø ${fmt(d)} mm${p.svasati ? ' a testa svasata' : ''}, a ${fmt(zs - tp)} mm sopra il piano: le copre quello che appoggi`]);
       else info.push(['Montaggio', 'appoggiata sui reggimensola (generatore Reggimensola). Le loro viti sotto la mensola entrano nel piano: usa viti corte, al massimo ' + fmt(tp - 2) + ' mm dentro']);
       if (cable) info.push(['Passacavi', `${cable.xs.length > 1 ? cable.xs.length + ' ' : ''}${cable.sl > 0 ? `asol${cable.xs.length > 1 ? 'e' : 'a'} ${fmt(cable.sl + 2 * cable.r)} × ${fmt(2 * cable.r)} mm` : `for${cable.xs.length > 1 ? 'i' : 'o'} Ø ${fmt(2 * cable.r)} mm`} nel piano${cable.xs.length > 1 ? ', uno per pezzo,' : ''} a ${cable.xs.map(x => fmt(x)).join(', ')} mm dall'estremo sinistro, ${p.posFili === 'centro' ? 'a metà profondità' : 'subito davanti allo schienale'}: il filo sale da sotto la mensola`]);

@@ -797,8 +797,9 @@
     ripiano: {
       label: 'Mensola',
       params: [
-        { sec: 'Forma', id: 'tipo', label: 'Tipo', type: 'select', menu: true, def: 'schienale', options: [['schienale', 'Con schienale da avvitare (tipo MOSSLANDA)'], ['piatta', 'Piatta, sui reggimensola']],
-          help: 'Con schienale: lo schienale sale sopra il piano e le viti al muro stanno lì in alto, coperte da quello che appoggi. Piatta: solo il piano, da appoggiare sui reggimensola (scheda Reggimensola).' },
+        { sec: 'Forma', id: 'tipo', label: 'Tipo', type: 'select', menu: true, def: 'schienale', options: [['schienale', 'MOSSLANDA: labbro dritto e scanalatura'], ['malmback', 'MALMBÄCK: labbro piegato in fuori'], ['piatta', 'Piatta, sui reggimensola']],
+          onSet: (k) => (k === 'malmback' ? { labbro: 18, spessoreLabbro: 5, inclLabbro: 35, raccordo: 8 } : k === 'schienale' ? { labbro: 12, spessoreLabbro: 5, raccordo: 6, scanalatura: true } : null),
+          help: 'MOSSLANDA e MALMBÄCK hanno lo schienale che sale sopra il piano, con le viti al muro lì in alto. MOSSLANDA: labbro dritto e scanalatura per le cornici. MALMBÄCK (quella in lamiera): piega curva e labbro inclinato in fuori, senza scanalatura. Piatta: solo il piano, da appoggiare sui reggimensola (scheda Reggimensola).' },
         { sec: 'Forma', id: 'forma', label: 'Pianta', type: 'select', def: 'dritta', options: [['dritta', 'Dritta'], ['tonda', 'Angoli davanti arrotondati'], ['curva', 'Davanti ad arco'], ['angolare', 'Ad angolo (su due muri)'], ['quarto', 'Quarto di cerchio (nell\'angolo)']] },
         { sec: 'Misure', id: 'lunghezza', label: 'Lunghezza', type: 'num', min: 60, max: 3000, step: 10, def: 600, unit: 'mm', help: 'Lungo il muro. Ad angolo: sul muro di destra; quarto di cerchio: il lato su ognuno dei due muri.' },
         { sec: 'Misure', id: 'lunghezza2', label: 'Lunghezza sull\'altro muro', type: 'num', min: 60, max: 3000, step: 10, def: 400, unit: 'mm', show: p => p.forma === 'angolare' },
@@ -814,11 +815,12 @@
         { sec: 'Schienale', id: 'svasati', label: 'Fori svasati', type: 'bool', def: true, show: p => p.tipo !== 'piatta', help: 'Per viti a testa piana: la testa resta a filo e non tocca i quadri.' },
         { sec: 'Davanti', id: 'labbro', label: 'Labbro davanti', type: 'num', min: 0, max: 80, step: 1, def: 12, unit: 'mm', help: 'Quanto sale il bordo davanti sopra il piano: tiene fermi quadri e libri. 0 = niente labbro.' },
         { sec: 'Davanti', id: 'spessoreLabbro', label: 'Spessore labbro', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 },
+        { sec: 'Davanti', id: 'inclLabbro', label: 'Inclinazione labbro', type: 'int', min: 0, max: 45, step: 5, def: 35, unit: '°', show: p => p.labbro > 0 && p.tipo === 'malmback', help: 'Quanto il labbro si piega in fuori dalla verticale, come nella MALMBÄCK. Fino a 45° si stampa senza supporti.' },
         { sec: 'Davanti', id: 'sponde', label: 'Labbro anche ai lati', type: 'bool', def: false, show: p => p.labbro > 0, help: 'Il bordo gira anche sulle estremità: niente cade di lato (portaspezie).' },
-        { sec: 'Davanti', id: 'scanalatura', label: 'Scanalatura per le cornici', type: 'bool', def: true, show: p => p.labbro > 0, help: 'Come nella MOSSLANDA: un solco nel piano dietro il labbro, dove si appoggia il fondo della cornice.' },
-        { sec: 'Davanti', id: 'larghScan', label: 'Larghezza scanalatura', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
-        { sec: 'Davanti', id: 'profScan', label: 'Profondità scanalatura', type: 'num', min: 1, max: 10, step: 0.5, def: 3, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
-        { sec: 'Davanti', id: 'distScan', label: 'Distanza dal labbro', type: 'num', min: 0, max: 60, step: 1, def: 8, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura },
+        { sec: 'Davanti', id: 'scanalatura', label: 'Scanalatura per le cornici', type: 'bool', def: true, show: p => p.labbro > 0 && p.tipo !== 'malmback', help: 'Come nella MOSSLANDA: un solco nel piano dietro il labbro, dove si appoggia il fondo della cornice.' },
+        { sec: 'Davanti', id: 'larghScan', label: 'Larghezza scanalatura', type: 'num', min: 2, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura && p.tipo !== 'malmback' },
+        { sec: 'Davanti', id: 'profScan', label: 'Profondità scanalatura', type: 'num', min: 1, max: 10, step: 0.5, def: 3, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura && p.tipo !== 'malmback' },
+        { sec: 'Davanti', id: 'distScan', label: 'Distanza dal labbro', type: 'num', min: 0, max: 60, step: 1, def: 8, unit: 'mm', show: p => p.labbro > 0 && p.scanalatura && p.tipo !== 'malmback' },
         { sec: 'Passacavi', id: 'passacavi', label: 'Foro per i fili', type: 'bool', def: false, help: 'Un foro nel piano per far salire un filo da sotto la mensola (lampada, caricatore, presa sotto). Sta a metà di un pezzo, mai su un giunto.' },
         { sec: 'Passacavi', id: 'dFili', label: 'Diametro', type: 'num', min: 5, max: 60, step: 1, def: 12, unit: 'mm', show: p => p.passacavi, help: 'Per far passare anche la spina misurala: USB circa 15 mm, spina italiana circa 25.' },
         { sec: 'Passacavi', id: 'asola', label: 'Allungato (asola)', type: 'num', min: 0, max: 100, step: 1, def: 0, unit: 'mm', show: p => p.passacavi, help: 'Di quanto si allunga lungo il muro: 0 = foro tondo. Un\'asola fa passare spine larghe o più fili.' },
@@ -2094,7 +2096,7 @@ ${build}</build>
     if (state.mode === 'tennis') return `antivibrazione-tennis_${v.modello}${v.modello === 'bottone' ? '_' + v.forma : ''}${nm}`;
     if (state.mode === 'padel') return `antivibrazione-padel_${v.tipo}_${String(v.foro).replace('.', ',')}mm${nm}`;
     const mis = v.misura === 'custom' ? `M${String(v.diam).replace('.', ',')}x${String(v.passo).replace('.', ',')}` : v.misura;
-    if (state.mode === 'ripiano') return `mensola_${v.tipo === 'piatta' ? 'piatta' : 'schienale'}_${v.forma}_${v.forma === 'angolare' ? v.lunghezza + '+' + v.lunghezza2 : v.lunghezza}x${v.forma === 'quarto' ? v.lunghezza : v.profondita}`;
+    if (state.mode === 'ripiano') return `mensola_${v.tipo === 'piatta' ? 'piatta' : v.tipo === 'malmback' ? 'malmback' : 'mosslanda'}_${v.forma}_${v.forma === 'angolare' ? v.lunghezza + '+' + v.lunghezza2 : v.lunghezza}x${v.forma === 'quarto' ? v.lunghezza : v.profondita}`;
     if (state.mode === 'mensola') return `reggimensola_${v.profondita}x${v.altezza}_${v.tipo}`;
     if (state.mode === 'gancio') return v.tipo === 'porta' && v.prova ? 'gancio_porta_prova' : `gancio_${v.tipo}${v.tipo === 'muro' || v.tipo === 'porta' ? '_' + v.numero : ''}`;
     if (state.mode === 'vite') return `vite_${mis}x${v.lunghezza}_${v.testa}`;
