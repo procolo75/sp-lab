@@ -209,14 +209,14 @@
         // a metà dei pezzi (mai su un giunto) e lontano dai reggimensola: uno al centro, uno per pezzo o su un pezzo a scelta
         const Lw = pl.walls[0][1], ed = [0, ...cutsX.filter(c => c < Lw), Lw], mids = ed.slice(1).map((e, i) => (ed[i] + e) / 2);
         let xcs;
-        if (p.fiDove === 'tutti') xcs = mids;
-        else if (p.fiDove === 'pezzo') {
-          const k = Math.max(1, p.fiPezzo | 0);
-          if (k > mids.length) notes.push(`~La mensola ha ${mids.length === 1 ? 'un pezzo solo' : mids.length + ' pezzi'}: passacavi sul pezzo ${mids.length}`);
-          xcs = [mids[Math.min(k, mids.length) - 1]];
-        } else xcs = [mids.reduce((b, m) => (Math.abs(m - Lw / 2) < Math.abs(b - Lw / 2) - 1e-6 ? m : b))];
+        if (mids.length > 1 && p.fiDove === 'tutti') xcs = mids;
+        else if (mids.length > 1 && p.fiDove === 'pezzo') xcs = [mids[Math.min(mids.length, Math.max(1, +p.fiPezzo || 1)) - 1]];
+        else xcs = [Lw / 2];   // proprio a metà: se lì c'è un giunto, mezzo foro per pezzo
+        // la piatta ha un reggimensola sotto ogni giunto: il foro si sposta di lato quanto basta per non finirci sopra
         const clr = r + sl / 2 + 20;
-        xcs = xcs.map(xc => { for (const sx of supX || []) if (Math.abs(sx - xc) < clr) xc = sx + (xc >= sx ? clr : -clr); return xc; });
+        let moved = false;
+        xcs = xcs.map(xc => { for (const sx of supX || []) if (Math.abs(sx - xc) < clr) { xc = sx + (xc >= sx ? clr : -clr); moved = true; } return xc; });
+        if (moved) notes.push(`~Passacavi spostato di lato: sotto c'è un reggimensola che chiuderebbe il foro`);
         if (yc + r > Dw - (hl > 0 ? lt : 0) - 2) notes.push('Mensola troppo poco profonda per il passacavi: riduci il diametro');
         else {
           cable = { xs: xcs, y: yc, r, sl };

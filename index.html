@@ -10169,14 +10169,14 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         // a metà dei pezzi (mai su un giunto) e lontano dai reggimensola: uno al centro, uno per pezzo o su un pezzo a scelta
         const Lw = pl.walls[0][1], ed = [0, ...cutsX.filter(c => c < Lw), Lw], mids = ed.slice(1).map((e, i) => (ed[i] + e) / 2);
         let xcs;
-        if (p.fiDove === 'tutti') xcs = mids;
-        else if (p.fiDove === 'pezzo') {
-          const k = Math.max(1, p.fiPezzo | 0);
-          if (k > mids.length) notes.push(`~La mensola ha ${mids.length === 1 ? 'un pezzo solo' : mids.length + ' pezzi'}: passacavi sul pezzo ${mids.length}`);
-          xcs = [mids[Math.min(k, mids.length) - 1]];
-        } else xcs = [mids.reduce((b, m) => (Math.abs(m - Lw / 2) < Math.abs(b - Lw / 2) - 1e-6 ? m : b))];
+        if (mids.length > 1 && p.fiDove === 'tutti') xcs = mids;
+        else if (mids.length > 1 && p.fiDove === 'pezzo') xcs = [mids[Math.min(mids.length, Math.max(1, +p.fiPezzo || 1)) - 1]];
+        else xcs = [Lw / 2];   // proprio a metà: se lì c'è un giunto, mezzo foro per pezzo
+        // la piatta ha un reggimensola sotto ogni giunto: il foro si sposta di lato quanto basta per non finirci sopra
         const clr = r + sl / 2 + 20;
-        xcs = xcs.map(xc => { for (const sx of supX || []) if (Math.abs(sx - xc) < clr) xc = sx + (xc >= sx ? clr : -clr); return xc; });
+        let moved = false;
+        xcs = xcs.map(xc => { for (const sx of supX || []) if (Math.abs(sx - xc) < clr) { xc = sx + (xc >= sx ? clr : -clr); moved = true; } return xc; });
+        if (moved) notes.push(`~Passacavi spostato di lato: sotto c'è un reggimensola che chiuderebbe il foro`);
         if (yc + r > Dw - (hl > 0 ? lt : 0) - 2) notes.push('Mensola troppo poco profonda per il passacavi: riduci il diametro');
         else {
           cable = { xs: xcs, y: yc, r, sl };
@@ -15153,6 +15153,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
   const TUBI_GOMMA = [['4', '4 mm · silicone 4/6, aria dell\'acquario'], ['6', '6 mm · silicone 6/8'], ['8', '8 mm · silicone 8/12'], ['10', '10 mm · silicone 10/14'], ['12', '12 mm · silicone 12/16, pompe da fontana'],
     ['13', '13 mm · tubo da giardino 1/2"'], ['15', '15 mm · tubo da giardino 5/8"'], ['16', '16 mm · silicone 16/22'], ['19', '19 mm · tubo da giardino 3/4", silicone 19/25'], ['25', '25 mm · tubo 1"'], ['mio', 'Misura mia']];
   const schedeOpts = (ruolo) => Object.entries(SCHEDE_DB).filter(([, v]) => v.ruolo === ruolo).map(([k, v]) => [k, `${v.nome} · ${String(v.L).replace('.', ',')} × ${String(v.W).replace('.', ',')} mm`]);
+  // pezzi lungo il muro in cui si divide la mensola: stessa regola di mensole.js (piatto meno 10 mm, in piedi meno 4)
+  const mensolaPezzi = (v) => { const bed = +v.piatto, piedi = v.tipo !== 'piatta' && v.forma === 'dritta' && v.stampa === 'piedi'; return Math.max(1, Math.ceil(+v.lunghezza / (piedi ? bed - 4 : bed - 10))); };
   const MODES = {
     bin: {
       label: 'Contenitore',
@@ -15697,8 +15699,10 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         { sec: 'Passacavi', id: 'passacavi', label: 'Foro per i fili', type: 'bool', def: false, help: 'Un foro nel piano per far salire un filo da sotto la mensola (lampada, caricatore, presa sotto). Sta a metà di un pezzo, mai su un giunto.' },
         { sec: 'Passacavi', id: 'dFili', label: 'Diametro', type: 'num', min: 5, max: 60, step: 1, def: 12, unit: 'mm', show: p => p.passacavi, help: 'Per far passare anche la spina misurala: USB circa 15 mm, spina italiana circa 25.' },
         { sec: 'Passacavi', id: 'asola', label: 'Allungato (asola)', type: 'num', min: 0, max: 100, step: 1, def: 0, unit: 'mm', show: p => p.passacavi, help: 'Di quanto si allunga lungo il muro: 0 = foro tondo. Un\'asola fa passare spine larghe o più fili.' },
-        { sec: 'Passacavi', id: 'fiDove', label: 'Su quali pezzi', type: 'select', def: 'centro', show: p => p.passacavi, options: [['centro', 'Uno solo, al centro'], ['tutti', 'Uno su ogni pezzo'], ['pezzo', 'Su un pezzo a scelta']], help: 'Quando la mensola è divisa in più pezzi (più piatti). Il foro sta sempre a metà del pezzo, mai su un giunto.' },
-        { sec: 'Passacavi', id: 'fiPezzo', label: 'Pezzo numero', type: 'int', min: 1, max: 20, def: 1, show: p => p.passacavi && p.fiDove === 'pezzo', help: 'Contando da sinistra, guardando la mensola dalla stanza: il pezzo 1 è quello a sinistra.' },
+        { sec: 'Passacavi', id: 'fiDove', label: 'Dove', type: 'select', def: 'centro', show: p => p.passacavi && mensolaPezzi(p) > 1, options: [['centro', 'Al centro della mensola'], ['tutti', 'Uno a metà di ogni pezzo'], ['pezzo', 'A metà di un pezzo a scelta']],
+          help: 'Al centro: proprio a metà della mensola; se lì c\'è un giunto, metà foro sta su un pezzo e metà sull\'altro.' },
+        { sec: 'Passacavi', id: 'fiPezzo', label: 'Quale pezzo', type: 'select', def: '1', show: p => p.passacavi && mensolaPezzi(p) > 1 && p.fiDove === 'pezzo',
+          optionsOf: p => { const n = mensolaPezzi(p); return Array.from({ length: n }, (_, i) => [String(i + 1), `Pezzo ${i + 1}${i === 0 ? ' (a sinistra)' : i === n - 1 ? ' (a destra)' : ''}`]); }, help: 'Guardando la mensola dalla stanza.' },
         { sec: 'Passacavi', id: 'posFili', label: 'Posizione', type: 'select', def: 'muro', show: p => p.passacavi, options: [['muro', 'Vicino al muro'], ['centro', 'A metà profondità']], help: 'Vicino al muro il filo resta nascosto dietro gli oggetti.' },
         { sec: 'Carico', id: 'materiale', label: 'Materiale', type: 'select', def: 'pla', options: [['pla', 'PLA'], ['petg', 'PETG'], ['abs', 'ABS / ASA'], ['placf', 'PLA-CF'], ['petgcf', 'PETG-CF'], ['pacf', 'Nylon PA-CF']],
           help: 'Il carico massimo è per pesi che restano lì anni (la plastica sotto carico si deforma piano piano): conta lo scorrimento, non solo la rottura. PLA in casa va bene; vicino a termosifoni o al sole meglio PETG o ASA.' },
@@ -16136,6 +16140,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       // valori salvati che non esistono più (es. i vecchi motivi): torno al valore iniziale
       if (p.type === 'select' && p.options && !p.options.some(o => o[0] === v[p.id])) v[p.id] = p.def;
     }
+    // menu con le voci che dipendono dagli altri valori (es. i pezzi in cui si divide la mensola)
+    for (const p of MODES[mode].params) if (p.optionsOf && !p.optionsOf(v).some(o => o[0] === v[p.id])) v[p.id] = p.optionsOf(v)[0][0];
     // "Colori del disegno" senza colori scelti: prendo quelli del disegno
     if (v.tavolozza === 'disegno' && !(state.values[mode] && state.values[mode].col1 !== undefined)) Object.assign(v, artPal(v, MODES[mode].artKey) || {});
     return v;
@@ -16312,8 +16318,9 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       } else if (p.type === 'select') {
         // menu a tendina: gli elenchi lunghi (menu) a tutta larghezza con i gruppi, gli altri accanto all'etichetta
         row.classList.add(p.menu ? 'sel' : 'pick');
-        const groups = [...new Set(p.options.map(o => o[2] || ''))];
-        row.innerHTML = `<label for="${idAttr}">${p.label}</label><select class="txt" id="${idAttr}">${groups.map(g => `${g ? `<optgroup label="${esc(g)}">` : ''}${p.options.filter(o => (o[2] || '') === g).map(([k, l]) => `<option value="${k}"${v[p.id] === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}${g ? '</optgroup>' : ''}`).join('')}</select>${!p.menu && p.unit ? `<span class="unit">${p.unit}</span>` : ''}`;
+        const opts = p.optionsOf ? p.optionsOf(v) : p.options;
+        const groups = [...new Set(opts.map(o => o[2] || ''))];
+        row.innerHTML = `<label for="${idAttr}">${p.label}</label><select class="txt" id="${idAttr}">${groups.map(g => `${g ? `<optgroup label="${esc(g)}">` : ''}${opts.filter(o => (o[2] || '') === g).map(([k, l]) => `<option value="${k}"${v[p.id] === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}${g ? '</optgroup>' : ''}`).join('')}</select>${!p.menu && p.unit ? `<span class="unit">${p.unit}</span>` : ''}`;
         row.querySelector('select').addEventListener('change', (e) => set(p, e.target.value));
       } else {
         const step = p.type === 'int' ? (p.step || 1) : p.step, stops = p.stops;
@@ -16369,6 +16376,10 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     for (const p of MODES[state.mode].params) {
       const row = panel.querySelector(`.row[data-id="${p.id}"]`);
       if (row) row.hidden = p.show ? !p.show(v) : false;
+      if (row && p.optionsOf) {
+        const sel = row.querySelector('select'), opts = p.optionsOf(v);
+        if (sel && [...sel.options].map(o => o.value).join('|') !== opts.map(o => o[0]).join('|')) sel.innerHTML = opts.map(([k, l]) => `<option value="${k}"${v[p.id] === k ? ' selected' : ''}>${esc(l)}</option>`).join('');
+      }
       const mb = row && row.querySelector('.min-ins');
       if (mb) {
         const r = minSizeOf(p, v, true);
