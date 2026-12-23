@@ -37,6 +37,7 @@ parts = [
   rd('src/racchette.js'),
   rd('src/cassetti.js'),
   rd('src/tablet.js'),
+  rd('src/elettrico.js'),
   rd('src/barattolo.js'),
   rd('src/raccordi.js'),
   rd('src/bastoncino.js'),

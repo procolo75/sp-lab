@@ -144,6 +144,18 @@ aside { background: var(--panel); border-right: 1px solid var(--line); overflow-
 .row[hidden] { display: none !important; }
 .row label { min-width: 0; }
 .row.bool { grid-template-columns: 1fr auto; }
+.row.fig { display: block; padding: 4px 0 8px; }
+.figag { display: block; width: 100%; max-width: 340px; margin: 0 auto 8px; }
+.figag text { font: 500 11px var(--f-num); fill: var(--ink, currentColor); }
+.figag text.t { font: 10px var(--f-ui); fill: var(--muted); }
+.figag .k { font-weight: 700; fill: var(--accent); }
+.figag .sup { fill: var(--line); stroke: var(--muted); stroke-width: 1; }
+.figag .vuoto { fill: var(--bg); stroke: var(--muted); stroke-width: 1; }
+.figag .fer { fill: #e8833a; stroke: #a8541a; stroke-width: 1; }
+.figag .muro { fill: var(--muted); opacity: .25; }
+.figag .lin { fill: var(--accent); fill-opacity: .15; stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 3 2; }
+.figag .q { fill: none; stroke: var(--accent); stroke-width: .8; }
+.figag .fr { fill: var(--accent); }
 .row.pad-row { grid-template-columns: 1fr auto; }
 .row .unit { font: 12px var(--f-num); color: var(--muted); white-space: nowrap; }
 .help { grid-column: 1 / -1; margin: -2px 0 6px; font-size: 12px; color: var(--muted); max-width: 46ch; }

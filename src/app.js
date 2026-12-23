@@ -278,6 +278,51 @@
   const schedeOpts = (ruolo) => Object.entries(SCHEDE_DB).filter(([, v]) => v.ruolo === ruolo).map(([k, v]) => [k, `${v.nome} · ${String(v.L).replace('.', ',')} × ${String(v.W).replace('.', ',')} mm`]);
   // pezzi lungo il muro in cui si divide la mensola: stessa regola di mensole.js (piatto meno 10 mm, in piedi meno 4)
   const mensolaPezzi = (v) => { const bed = +v.piatto, piedi = v.tipo !== 'piatta' && v.forma === 'dritta' && v.stampa === 'piedi'; return Math.max(1, Math.ceil(+v.lunghezza / (piedi ? bed - 4 : bed - 10))); };
+  // disegno quotato dell'aggancio delle placche (elettrico.js): il supporto visto da davanti e in sezione, con le stesse lettere dei campi
+  function figAggancio(v) {
+    const n = (x) => String(+(+x).toFixed(2)).replace('.', ','), d = v.agDove, bordo = d === 'bordo';
+    const L = (x1, y1, x2, y2, c = 'q') => `<path class="${c}" d="M${x1} ${y1}L${x2} ${y2}"/>`;
+    const Q = (x1, y1, x2, y2) => `<path class="q" marker-start="url(#fa)" marker-end="url(#fa)" d="M${x1} ${y1}L${x2} ${y2}"/>`;
+    const T = (x, y, k, val, a = 'middle') => `<text x="${x}" y="${y}" text-anchor="${a}"><tspan class="k">${k}</tspan> ${n(val)}</text>`;
+    const R = (x, y, w, h, c, r = 0) => `<rect class="${c}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"/>`;
+    const S = (x, y, s, a = 'middle') => `<text class="t" x="${x}" y="${y}" text-anchor="${a}">${s}</text>`;
+    let s = S(4, 12, 'Il supporto, da davanti', 'start') + R(52, 34, 180, 108, 'sup', 14) + R(92, 58, 100, 60, 'vuoto', 1);
+    if (d === 'sopra') {
+      for (const x of [109, 142, 175]) s += R(x - 9, 47, 18, 6, 'fer', 1) + R(x - 9, 123, 18, 6, 'fer', 1);
+      s += L(100, 53, 24, 53) + L(100, 123, 24, 123) + Q(30, 53, 30, 123) + T(26, 138, 'A', v.agA)
+        + L(133, 47, 133, 24) + L(151, 47, 151, 24) + Q(133, 28, 151, 28) + T(156, 27, 'C', v.agC, 'start');
+      if (v.agN > 1) s += L(109, 129, 109, 154) + L(142, 129, 142, 154) + Q(109, 150, 142, 150) + T(125, 166, 'P', v.agP);
+    } else if (d === 'lati') {
+      for (const y of [70, 106]) s += R(80, y - 9, 6, 18, 'fer', 1) + R(198, y - 9, 6, 18, 'fer', 1);
+      s += L(86, 115, 86, 156) + L(198, 115, 198, 156) + Q(86, 152, 198, 152) + T(142, 167, 'A', v.agA)
+        + L(204, 61, 248, 61) + L(204, 79, 248, 79) + Q(244, 61, 244, 79) + T(249, 74, 'C', v.agC, 'start');
+      if (v.agN > 1) s += L(80, 70, 30, 70) + L(80, 106, 30, 106) + Q(36, 70, 36, 106) + T(26, 121, 'P', v.agP);
+    } else {
+      for (const y of [70, 106]) s += R(46, y - 8, 7, 16, 'fer', 1) + R(231, y - 8, 7, 16, 'fer', 1);
+      s += L(46, 114, 46, 156) + L(238, 114, 238, 156) + Q(46, 152, 238, 152) + T(142, 167, 'A', v.agA)
+        + L(238, 62, 262, 62) + L(238, 78, 262, 78) + Q(258, 62, 258, 78) + T(262, 54, 'C', v.agC);
+      if (v.agN > 1) s += L(46, 70, 20, 70) + L(46, 106, 20, 106) + Q(25, 70, 25, 106) + T(23, 124, 'P', v.agP);
+    }
+    // sezione: muro in basso, il supporto sporge verso l'alto; la linguetta della placca (tratteggiata) scende
+    const fuori = v.agLato === 'fuori';
+    s += S(4, 190, bordo ? 'Taglio sul bordo del supporto' : 'Taglio su una feritoia', 'start') + R(20, 288, 260, 14, 'muro') + S(276, 299, 'muro', 'end');
+    if (bordo) {
+      s += '<path class="sup" d="M20 218H150V252L164 258V264H150V288H20Z"/><path class="lin" d="M168 200H180V282H168L160 272L168 266Z"/>'
+        + S(186, 214, 'linguetta', 'start') + S(186, 226, 'della placca', 'start')
+        + Q(40, 218, 40, 288) + T(46, 257, 'E', v.agE, 'start') + L(164, 264, 142, 264, 'q') + L(120, 264, 150, 264) + Q(126, 218, 126, 264) + T(121, 245, 'F', v.agF, 'end')
+        + S(20, 212, 'verso la finestra', 'start');
+    } else {
+      const dn = fuori ? 'M178 288V218H280V288Z' : 'M178 288V218H280V288Z';
+      s += `<path class="sup" d="M20 288V218H${fuori ? '130V288' : '118V252L130 258V266H118V288'}Z"/><path class="sup" d="${fuori ? 'M190 288V266H178V258L190 252V218H280V288Z' : dn}"/>`
+        + `<path class="lin" d="M${fuori ? '152 200H172V282H152Z' : '136 200H156V282H136Z'}"/>` + S(fuori ? 178 : 162, 206, 'linguetta della placca', 'start')
+        + Q(40, 218, 40, 288) + T(46, 257, 'E', v.agE, 'start')
+        + (fuori ? L(190, 262, 226, 262) + Q(222, 218, 222, 262) + T(227, 244, 'F', v.agF, 'start') : L(130, 262, 92, 262) + Q(98, 218, 98, 262) + T(93, 244, 'F', v.agF, 'end'))
+        + L(130, 262, 130, 318) + L(178, 262, 178, 318) + Q(130, 313, 178, 313) + T(184, 318, 'B', v.agB, 'start')
+        + S(20, 212, 'verso la finestra', 'start') + (fuori ? S(196, 281, 'dentino', 'start') : S(125, 317, 'dentino', 'end'));
+    }
+    return `<svg class="figag" viewBox="0 0 296 324" role="img" aria-label="Cosa misurare sul supporto: ${bordo ? 'A, C, P, E, F' : 'A, B, C, P, E, F'}"><defs><marker id="fa" viewBox="0 0 8 8" refX="7.5" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="fr" d="M0 .8L8 4L0 7.2Z"/></marker></defs>${s}</svg><p class="help">Misura il <b>supporto</b> fissato al muro, non la placca, con un calibro e la corrente staccata. In arancio dove si aggancia, tratteggiata la linguetta stampata. Il disegno non è in scala.</p>`;
+  }
+  const SCATOLE_EL = ['502', '503', '504', '506E', '506L'].map(k => [k, SPSCATOLE[k].nome]);   // scatole elettriche (elettrico.js)
   const MODES = {
     bin: {
       label: 'Contenitore',
@@ -1083,6 +1128,83 @@
         { sec: 'Colori', id: 'col3', label: 'Colore 3 · scritta dietro', type: 'color', def: '#e3b341', show: p => p.colDietro === '3' && p.aggancio !== 'fessure' },
       ],
     },
+    placca: {
+      label: 'Placca',
+      params: [
+        { sec: 'Placca', id: 'marca', label: 'Serie', type: 'select', menu: true, def: 'plana', options: Object.keys(SPPLACCHE).map(k => [k, SPPLACCHE[k].nome]), onSet: (k, v) => SPPLACCA(k, v.nmod), help: 'Cambiando serie o moduli tornano le misure di partenza di quella serie.' },
+        { sec: 'Placca', id: 'nmod', label: 'Moduli', type: 'select', def: '3', options: ['2', '3', '4', '7'].map(k => [k, k + ' moduli']), optionsOf: p => Object.keys((SPPLACCHE[p.marca] || SPPLACCHE.plana).moduli).map(k => [k, k + ' moduli']), onSet: (k, v) => SPPLACCA(v.marca, k) },
+        { sec: 'Placca', id: 'chiusa', label: 'Chiusa, senza finestra', type: 'bool', def: false, help: 'Per coprire un supporto vuoto.' },
+        { sec: 'Placca', id: 'prova', label: 'Solo pezzo di prova', type: 'bool', def: false, help: 'Stampa solo la cornice con le linguette, per provare lo scatto prima della placca intera.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agFig', type: 'figura', draw: figAggancio },
+        { sec: 'Aggancio: cosa misurare', id: 'agDove', label: 'Dove si aggancia', type: 'select', def: 'sopra', options: [['sopra', 'Feritoie sopra e sotto'], ['lati', 'Feritoie ai lati'], ['bordo', 'Dentini sul bordo']], help: 'Togli la placca, con la corrente staccata, e guarda il supporto: dove entrano le linguette?' },
+        { sec: 'Aggancio: cosa misurare', id: 'agA', label: 'A · Distanza', type: 'num', min: 30, max: 220, step: 0.05, def: 51, unit: 'mm', help: 'Tra due feritoie opposte, sul loro lato verso la finestra (se lì ci sono i dentini, da punta a punta). Sul bordo: larghezza totale sopra i dentini.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agB', label: 'B · Luce', type: 'num', min: 0.8, max: 8, step: 0.05, def: 1.55, unit: 'mm', show: p => p.agDove !== 'bordo', help: 'Spazio libero nella feritoia, dal dentino alla parete di fronte.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agC', label: 'C · Lunghezza', type: 'num', min: 2, max: 25, step: 0.1, def: 7.4, unit: 'mm', help: 'Di una feritoia, o di un dentino sul bordo.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agN', label: 'Quante per lato', type: 'int', min: 1, max: 8, def: 3 },
+        { sec: 'Aggancio: cosa misurare', id: 'agP', label: 'P · Passo', type: 'num', min: 5, max: 80, step: 0.1, def: 22.5, unit: 'mm', show: p => p.agN > 1, help: 'Da centro a centro di due vicine sullo stesso lato.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agE', label: 'E · Sporgenza', type: 'num', min: 0.5, max: 12, step: 0.1, def: 5.2, unit: 'mm', help: 'Quanto il supporto esce dal muro.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agF', label: 'F · Profondità', type: 'num', min: 0.5, max: 12, step: 0.1, def: 3.6, unit: 'mm', help: 'Dalla faccia davanti del supporto al dentino che trattiene, con l\'astina del calibro.' },
+        { sec: 'Aggancio: cosa misurare', id: 'agLato', label: 'Il dentino sta', type: 'select', def: 'finestra', options: [['finestra', 'Verso la finestra'], ['fuori', 'Verso l\'esterno']], show: p => p.agDove !== 'bordo' },
+        { sec: 'Aggancio: cosa misurare', id: 'presaT', label: 'Presa', type: 'num', min: 0, max: 1, step: 0.05, def: 0.45, unit: 'mm', help: 'Quanto la linguetta spinge sul dentino. Se la placca balla aumentala, se non entra diminuiscila. La Plana originale ha 0,45.' },
+        { sec: 'Aggancio: cosa misurare', id: 'denti', label: 'Dentini della linguetta', type: 'num', min: 0, max: 0.4, step: 0.05, def: 0.3, unit: 'mm', show: p => p.agDove !== 'bordo', help: 'Quanto sono profondi. 0 = linguette lisce.' },
+        { sec: 'Misure della placca', id: 'plW', label: 'Larghezza', type: 'num', min: 60, max: 245, step: 0.1, def: 120, unit: 'mm' },
+        { sec: 'Misure della placca', id: 'plH', label: 'Altezza', type: 'num', min: 60, max: 160, step: 0.1, def: 80, unit: 'mm' },
+        { sec: 'Misure della placca', id: 'plD', label: 'Spessore totale', type: 'num', min: 4, max: 16, step: 0.1, def: 9, unit: 'mm', help: 'Dal muro alla faccia davanti.' },
+        { sec: 'Misure della placca', id: 'finW', label: 'Finestra, larghezza', type: 'num', min: 20, max: 200, step: 0.1, def: 67.7, unit: 'mm', show: p => !p.chiusa, help: 'Misura tasti e prese montati, tutti insieme.' },
+        { sec: 'Misure della placca', id: 'finA', label: 'Finestra, altezza', type: 'num', min: 20, max: 100, step: 0.1, def: 45.1, unit: 'mm', show: p => !p.chiusa },
+        { sec: 'Misure della placca', id: 'giocoFin', label: 'Gioco della finestra', type: 'num', min: 0, max: 0.5, step: 0.05, def: 0.1, unit: 'mm', show: p => !p.chiusa, help: 'Per lato, attorno a tasti e prese.' },
+        { sec: 'Forma', id: 'faccia', label: 'Spessore della faccia', type: 'num', min: 1.6, max: 3.6, step: 0.2, def: 2.4, unit: 'mm' },
+        { sec: 'Forma', id: 'smusso', label: 'Smusso del bordo', type: 'num', min: 0, max: 3, step: 0.1, def: 1.5, unit: 'mm', help: 'Bordo davanti tagliato a 45°. 0 = spigolo vivo.' },
+        { sec: 'Forma', id: 'raggio', label: 'Raggio degli angoli', type: 'num', min: 0, max: 8, step: 0.5, def: 3, unit: 'mm' },
+      ],
+    },
+    scatolaEl: {
+      label: 'Scatola',
+      params: [
+        { sec: 'Scatola', id: 'scatola', label: 'Misura', type: 'select', def: '503', options: SCATOLE_EL, help: 'Misure e distanza delle viti dalla scheda tecnica BTicino. La 503 ha le viti a 83,5 mm, come i supporti Vimar Plana e Arké.' },
+        { sec: 'Scatola', id: 'tipo', label: 'Tipo', type: 'select', def: 'esterno', options: [['esterno', 'Da esterno (sul muro)'], ['incasso', 'Da incasso (misure originali)']] },
+        { sec: 'Scatola', id: 'profondita', label: 'Profondità interna', type: 'num', min: 25, max: 100, step: 1, def: 50, unit: 'mm', help: 'Le originali sono profonde 50 mm (la 502 48).' },
+        { sec: 'Scatola', id: 'largo', label: 'Più grande per lato', type: 'num', min: 0, max: 20, step: 0.5, def: 7, unit: 'mm', show: p => p.tipo === 'esterno', help: 'Quanto la scatola è più grande di quella da incasso, così la placca ci appoggia sopra. Con 7 mm la 503 viene 121 × 88 mm.' },
+        { sec: 'Scatola', id: 'raggio', label: 'Raggio degli angoli', type: 'num', min: 0, max: 15, step: 0.5, def: 5, unit: 'mm', show: p => p.tipo === 'esterno' },
+        { sec: 'Scatola', id: 'parete', label: 'Spessore pareti', type: 'num', min: 1.6, max: 4, step: 0.4, def: 2.4, unit: 'mm' },
+        { sec: 'Scatola', id: 'fondo', label: 'Spessore fondo', type: 'num', min: 1.2, max: 5, step: 0.2, def: 2.4, unit: 'mm' },
+        { sec: 'Viti', id: 'vite', label: 'Viti del supporto', type: 'num', min: 2.5, max: 4, step: 0.1, def: 3.5, unit: 'mm', help: 'Diametro delle viti che tengono supporto o coperchio. Si avvitano nella plastica: il foro è più stretto.' },
+        { sec: 'Viti', id: 'viteMuro', label: 'Viti al muro', type: 'num', min: 3, max: 5, step: 0.5, def: 4, unit: 'mm', show: p => p.tipo === 'esterno' },
+        { sec: 'Ingressi cavo', id: 'dCavo', label: 'Diametro', type: 'num', min: 4, max: 32, step: 0.5, def: 16, unit: 'mm', show: p => p.cSopra || p.cSotto || p.cSin || p.cDes || p.cFondo, help: 'Tubi corrugati: 16, 20 o 25 mm.' },
+        { sec: 'Ingressi cavo', id: 'cSopra', label: 'Sopra', type: 'bool', def: false },
+        { sec: 'Ingressi cavo', id: 'cSotto', label: 'Sotto', type: 'bool', def: true },
+        { sec: 'Ingressi cavo', id: 'cSin', label: 'A sinistra', type: 'bool', def: false, help: 'Guardando la scatola da davanti. Nelle 502, 503 e 504 sta sotto la colonnina della vite.' },
+        { sec: 'Ingressi cavo', id: 'cDes', label: 'A destra', type: 'bool', def: false },
+        { sec: 'Ingressi cavo', id: 'cFondo', label: 'Nel fondo', type: 'bool', def: false, help: 'Al centro, verso il muro.' },
+      ],
+    },
+    coperchioEl: {
+      label: 'Coperchio cieco',
+      params: [
+        { sec: 'Coperchio', id: 'scatola', label: 'Per la scatola', type: 'select', def: '503', options: SCATOLE_EL },
+        { sec: 'Coperchio', id: 'bordo', label: 'Copre il muro per lato', type: 'num', min: 0, max: 30, step: 0.5, def: 6.5, unit: 'mm', help: 'Quanto esce dal contorno della scatola. Con 6,5 mm il coperchio 503 viene 120 × 87 mm, come una placca.' },
+        { sec: 'Coperchio', id: 'spessore', label: 'Spessore', type: 'num', min: 2, max: 8, step: 0.2, def: 3, unit: 'mm' },
+        { sec: 'Coperchio', id: 'raggio', label: 'Raggio degli angoli', type: 'num', min: 0, max: 20, step: 0.5, def: 4, unit: 'mm' },
+        { sec: 'Coperchio', id: 'smusso', label: 'Smusso del bordo', type: 'num', min: 0, max: 5, step: 0.2, def: 1, unit: 'mm', help: 'Bordo davanti tagliato a 45°. 0 = spigolo vivo. Al massimo lo spessore meno 1 mm.' },
+        { sec: 'Foro al centro', id: 'foro', label: 'Foro', type: 'select', def: 'no', options: [['no', 'Nessuno'], ['tondo', 'Tondo'], ['rett', 'Rettangolare']], help: 'Per un cavo, un sensore o un display.' },
+        { sec: 'Foro al centro', id: 'diametro', label: 'Diametro', type: 'num', min: 3, max: 100, step: 0.5, def: 20, unit: 'mm', show: p => p.foro === 'tondo' },
+        { sec: 'Foro al centro', id: 'foroL', label: 'Larghezza', type: 'num', min: 3, max: 170, step: 0.1, def: 40, unit: 'mm', show: p => p.foro === 'rett' },
+        { sec: 'Foro al centro', id: 'foroA', label: 'Altezza', type: 'num', min: 3, max: 120, step: 0.1, def: 25, unit: 'mm', show: p => p.foro === 'rett' },
+        { sec: 'Viti', id: 'vite', label: 'Diametro vite', type: 'num', min: 2.5, max: 4, step: 0.1, def: 3.5, unit: 'mm' },
+        { sec: 'Viti', id: 'asola', label: 'Regolazione', type: 'num', min: 0, max: 6, step: 0.5, def: 3, unit: 'mm', help: 'I fori sono allungati di questa misura, per raddrizzare o centrare il coperchio. 0 = fori tondi.' },
+        { sec: 'Viti', id: 'svasati', label: 'Fori svasati', type: 'bool', def: true, help: 'Per viti a testa piana.' },
+      ],
+    },
+    prolungaEl: {
+      label: 'Prolunga',
+      params: [
+        { sec: 'Prolunga', id: 'scatola', label: 'Per la scatola', type: 'select', def: '503', options: SCATOLE_EL },
+        { sec: 'Prolunga', id: 'altezza', label: 'Altezza', type: 'num', min: 5, max: 40, step: 0.5, def: 15, unit: 'mm', help: 'Quanto la scatola murata è più indietro del filo del muro.' },
+        { sec: 'Prolunga', id: 'parete', label: 'Spessore pareti', type: 'num', min: 1.2, max: 3, step: 0.4, def: 2, unit: 'mm' },
+        { sec: 'Prolunga', id: 'gioco', label: 'Gioco per lato', type: 'num', min: 0, max: 3, step: 0.1, def: 0.5, unit: 'mm', help: 'Quanto la prolunga è più piccola della scatola, per entrare nel buco del muro.' },
+        { sec: 'Prolunga', id: 'vite', label: 'Diametro vite', type: 'num', min: 2.5, max: 4, step: 0.1, def: 3.5, unit: 'mm', help: 'Le viti passano attraverso la prolunga e prendono nella scatola murata.' },
+      ],
+    },
     tablet: {
       label: 'Supporto tablet',
       params: [
@@ -1239,6 +1361,7 @@
     { id: 'powerbank', title: 'Powerbank', cat: 'Elettronica', desc: 'Scatola per un powerbank fai-da-te: celle 18650 con contatti a molla come le pile, quattro schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste.', modes: ['powerbank'], thumb: 'powerbank' },
     { id: 'schede', title: 'Box schede ESP', cat: 'Elettronica', desc: 'Scatola per un processore ESP e i suoi moduli, in fila sul fondo nei loro alloggi, piedini in su, USB che esce dalla parete. In costruzione, un passo alla volta.', modes: ['schede'], thumb: 'schede' },
     { id: 'tablet', title: 'Supporto tablet', cat: 'Elettronica', desc: 'Cornice con base per usare un tablet senza custodia come schermo di Home Assistant: Fire HD 10, HD 8, Fire 7 o misure tue, orizzontale o verticale, lato aperto per presa e tasti. Se non entra nel piatto si divide in due con gli incastri.', modes: ['tablet'], thumb: 'tablet' },
+    { id: 'elettrico', title: 'Placche e scatole elettriche', cat: 'Elettronica', desc: 'Placche per interruttori Vimar (Plana, Arké, Eikon) e BTicino (Living Light, Living Now, Matix, Magic) o con le misure del tuo supporto, spiegate con un disegno. Scatole italiane 502, 503, 504, 506E e 506L da esterno o da incasso, coperchi ciechi anche con foro per cavo, sensore o display, e prolunghe per le scatole murate troppo in fondo. Scatole e prolunghe solo per bassa tensione.', modes: ['placca', 'scatolaEl', 'coperchioEl', 'prolungaEl'], thumb: 'placca' },
     { id: 'racchette', title: 'Antivibrazione', cat: 'Sport', desc: 'Antivibrazione con il tuo nome per racchette da tennis (bottone o verme, per corde 16×19 e 18×20) e da padel (tappo o passante per i fori della racchetta). Da stampare in TPU.', modes: ['tennis', 'padel'], thumb: 'tennis' },
     { id: 'viteria', title: 'Viti e bulloni', cat: 'Meccanica', desc: 'Viti e bulloni con filetto metrico ISO, dadi, rondelle e perni a scatto.', modes: ['vite', 'bullone', 'perno'], thumb: 'bullone' },
   ];
@@ -1314,7 +1437,9 @@
       const row = document.createElement('div');
       row.className = 'row'; row.dataset.id = p.id;
       const idAttr = `p-${mode}-${p.id}`;
-      if (p.type === 'color') {
+      if (p.type === 'figura') {
+        row.className = 'row fig'; row.innerHTML = p.draw(v);
+      } else if (p.type === 'color') {
         row.classList.add('bool');
         row.innerHTML = `<label for="${idAttr}">${p.label}</label><input type="color" id="${idAttr}" value="${esc(v[p.id])}">`;
         row.querySelector('input').addEventListener('input', (e) => set(p, e.target.value, true));
@@ -1501,6 +1626,7 @@
     for (const p of MODES[state.mode].params) {
       const row = panel.querySelector(`.row[data-id="${p.id}"]`);
       if (row) row.hidden = p.show ? !p.show(v) : false;
+      if (row && p.type === 'figura') row.innerHTML = p.draw(v);
       if (row && p.optionsOf) {
         const sel = row.querySelector('select'), opts = p.optionsOf(v);
         if (sel && [...sel.options].map(o => o.value).join('|') !== opts.map(o => o[0]).join('|')) sel.innerHTML = opts.map(([k, l]) => `<option value="${k}"${v[p.id] === k ? ' selected' : ''}>${esc(l)}</option>`).join('');
@@ -2076,6 +2202,10 @@ ${build}</build>
       return `raccordo_${v.forma}_${ks.map(one).join('_')}`.replace(/\./g, ',');
     }
     if (state.mode === 'collare') { const nm = String(v.davanti || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24); return `medaglietta_${v.forma}${nm ? '_' + nm : ''}`; }
+    if (state.mode === 'placca') return `placca-${v.marca}_${v.nmod}moduli${v.chiusa ? '_chiusa' : ''}${v.prova ? '_prova' : ''}`;
+    if (state.mode === 'scatolaEl') return `scatola-${v.scatola}_${v.tipo}_${v.profondita}mm`;
+    if (state.mode === 'coperchioEl') return `coperchio-${v.scatola}${v.foro === 'tondo' ? '_foro' + v.diametro : v.foro === 'rett' ? '_foro' + v.foroL + 'x' + v.foroA : ''}`;
+    if (state.mode === 'prolungaEl') return `prolunga-${v.scatola}_${v.altezza}mm`;
     if (state.mode === 'tablet') return `supporto-tablet_${v.modello === 'misura' ? Math.round(v.larghezza) + 'x' + Math.round(v.altezza) : v.modello}_${v.orientamento}`;
     if (state.mode === 'schede') return `box_${v.cpu}${[1, 2, 3, 4, 5].map(i => v['mod' + i]).filter(k => k && k !== 'nessuno').map(k => '_' + k).join('')}`;
     if (s) return s;

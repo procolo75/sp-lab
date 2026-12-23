@@ -50,6 +50,10 @@ La pagina iniziale mostra un riquadro per ogni generatore, tre per riga, con la 
 | **O-ring** | O-ring con sigla AS568, misure tue o calcolate dalla sede, anelli a sezione quadra e guarnizioni piatte per i raccordi gas, da stampare in TPU | quanti ne vuoi |
 | **Medaglietta collare** | Medaglietta per il collare di cani e gatti: osso, cuore, tondo, tondo con la zampa, ovale, scudo, rettangolo o stella; nome davanti e telefono dietro, a filo colorati o incisi; foro per l'anellino, asola o due fessure per il collare | 1 (anche a colori) |
 | **Supporto tablet** | Cornice con base per usare un tablet senza custodia come schermo di Home Assistant: Fire HD 10 (2021), Fire HD 8 (2018), Fire 7 (2017) o misure tue, orizzontale o verticale | cornice (o 2 metà) e 2 piedini |
+| **Placca** | Placca per interruttori Vimar (Plana, Arké, Eikon) e BTicino (Living Light, Living Now, Matix, Magic) o con misure tue, aperta o chiusa, che scatta sul supporto originale | 1 |
+| **Scatola elettrica** | Scatole italiane 502, 503, 504, 506E (3+3) e 506L (6/7), da esterno o con le misure da incasso, solo per bassa tensione | 1 |
+| **Coperchio cieco** | Chiude una scatola elettrica, anche con un foro al centro per cavo, sensore o display | 1 |
+| **Prolunga** | Cornice che porta a filo una scatola murata troppo in fondo, solo per bassa tensione | 1 |
 | **Antivibrazione tennis** | Antivibrazione per le corde, a bottone (10 forme, i disegni della libreria o il tuo SVG) o a verme, per schemi 16×19, 18×20 o con le tue misure, con una scritta | 1 |
 | **Antivibrazione padel** | Tappo per i fori della racchetta, o passante per tutto lo spessore, con una scritta sulla testa | quanti ne vuoi |
 | **Vite** | Vite con filetto metrico ISO da M3 a M30 (o misura libera), cinque tipi di testa | 1 |
@@ -327,6 +331,20 @@ Per usare un tablet **senza custodia** come schermo di Home Assistant. Scegli il
 - **Base:** due piedini che si stampano sul fianco; sono un blocco a cui si toglie la forma della cornice inclinata, quindi la cornice ci si incastra (0,25 mm di gioco). Davanti restano sotto lo schermo, dietro fanno da puntello.
 - **Più grande del piatto:** scrivi il lato del piatto (250 mm per la Anycubic Kobra S1). Se la cornice non ci sta si divide in due metà unite da due **code di rondine** nella schiena (incastro a puzzle, 0,15 mm di gioco), che si stampano piatte; la schiena passa da 2 a 3 mm.
 
+
+### Placche e scatole elettriche
+Quattro schede: **Placca**, **Scatola**, **Coperchio cieco** e **Prolunga**. Scatole, coperchi e prolunghe sono per le **502, 503, 504, 506E (3+3)** e **506L (6/7)**. Misure e interassi delle viti sono quelli della scheda tecnica BTicino BT00261 (503: 83,5 mm, 504: 108,5 mm).
+- **Placca:** scegli serie e moduli e i campi si riempiono con le misure di quella serie; poi si cambiano tutte. Davanti è piatta, così si stampa con la faccia sul piatto. Strati da 0,16 mm o meno.
+  - **Aggancio dai disegni ufficiali:** Vimar Plana (3, 4, 7 moduli) ed Eikon Evo (3).
+  - **Posizioni dai disegni, profondità F stimata:** Vimar Arké (3, 4, 7), BTicino Living Light (3, 4, 7) e Living Now (3, 4).
+  - **Aggancio stimato, da misurare:** BTicino Matix (3, 4), Magic (3), Vimar Eikon classica (3). *Altra marca* serve per qualunque supporto.
+  - **Cosa misurare:** nella sezione *Aggancio* un disegno mostra sul supporto le misure A, B, C, P, E, F, con le stesse lettere dei campi. Cambia con il tipo di aggancio: feritoie sopra e sotto, feritoie ai lati, dentini sul bordo.
+  - *Solo pezzo di prova* stampa la cornice con le linguette per controllare lo scatto; *Presa* lo regola.
+- **Scatola:** *da esterno*, più grande dell'originale quanto vuoi (la placca ci appoggia sopra), con il bordo che rientra a 45° per reggere il supporto dei frutti e due asole per il muro; oppure con le misure *da incasso*. Profondità, viti e ingressi dei cavi (sopra, sotto, a sinistra, a destra, nel fondo) a scelta.
+- **Coperchio cieco:** fori delle viti allungati per raddrizzarlo, svasati; foro al centro facoltativo, tondo o rettangolare. Si stampa con la faccia davanti sul piatto.
+- **Prolunga:** da 5 a 40 mm; le viti la attraversano e prendono nella scatola murata, quindi servono più lunghe di quanto è alta.
+- **Sicurezza:** PLA e PETG comuni bruciano e i pezzi stampati non sono certificati. Scatole e prolunghe solo per **bassa tensione** (sensori, ESP, rete). Per placche e coperchi su impianti a 230 V usa un filamento autoestinguente V0 e stacca la corrente prima di aprire.
+
 ### Antivibrazione
 - **Tennis, bottone:** come quelli in commercio, due dischi uguali, uno davanti e uno dietro le corde, uniti da una parte centrale che si incastra nello spazio tra le due corde verticali centrali, sotto l'ultima orizzontale (la regola ITF lo vuole fuori dall'incrocio delle corde): le corde la stringono di fianco e i due dischi le chiudono in mezzo. È in due pezzi, stampati piatti senza supporti: il disco dietro ha la parte centrale e un perno, il disco davanti (con la scritta) ha sotto la sede in cui il perno scatta. Scegli lo schema corde (16×19: 12,5 mm tra le corde centrali, 18×20: 10,5 mm, oppure *Misura tua*), il calibro della corda e la *Presa*, cioè quanto la parte centrale è più larga dello spazio tra le corde, poi larghezza e spessore dei dischi. I due dischi sono simmetrici rispetto alle corde, con lo smusso a 45° sul bordo di fuori; il perno resta nascosto dentro.
 - **Forme** (bottone e testa del tappo padel), dal menu *Forma*:
@@ -427,7 +445,7 @@ I valori che imposti restano salvati nel browser. **Ripristina valori** torna a 
 
 **Frecce di posizione:** sotto ogni croce di frecce scegli il passo, 0,5 · 1 · 5 · 10 mm a clic (vale per tutte le croci; con Maiusc 0,2 mm).
 
-**Link diretti:** `#taglia` e `#texture` aprono i due strumenti; ogni generatore ha il suo indirizzo, da usare per linkarlo o salvarlo nei preferiti: `#natale` (pallina), `#natale-palla` (palla piatta), `#natale-piatto`, `#natale-albero`, `#natale-stella`, `#natale-bastoncino`, `#natale-casetta`, `#natale-lanternakit`, `#natale-alberokit`, `#natale-lanterna`, `#natale-formina`, `#gridfinity`, `#gridfinity-cab` (cassettiera), `#gridfinity-base`, `#rack`, `#vasi`, `#supporti` (reggimensola), `#supporti-gancio`, `#racchette` (antivibrazione tennis), `#racchette-padel`, `#powerbank`, `#viteria` (vite), `#viteria-bullone`, `#viteria-perno`, `#cover`.
+**Link diretti:** `#taglia` e `#texture` aprono i due strumenti; ogni generatore ha il suo indirizzo, da usare per linkarlo o salvarlo nei preferiti: `#natale` (pallina), `#natale-palla` (palla piatta), `#natale-piatto`, `#natale-albero`, `#natale-stella`, `#natale-bastoncino`, `#natale-casetta`, `#natale-lanternakit`, `#natale-alberokit`, `#natale-lanterna`, `#natale-formina`, `#gridfinity`, `#gridfinity-cab` (cassettiera), `#gridfinity-base`, `#rack`, `#vasi`, `#supporti` (reggimensola), `#supporti-gancio`, `#racchette` (antivibrazione tennis), `#racchette-padel`, `#powerbank`, `#viteria` (vite), `#viteria-bullone`, `#viteria-perno`, `#cover`, `#elettrico` (placca), `#elettrico-scatolaEl`, `#elettrico-coperchioEl`, `#elettrico-prolungaEl`.
 
 ### Il file 3MF
 - Ogni pezzo è un oggetto separato e con il suo nome (per esempio "Cassetto 3" o "Cestello pescante 1").
@@ -503,6 +521,7 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── collari.js  medagliette per i collari di cani e gatti
 │   ├── cassetti.js cassetti modulari a mattoncino
 │   ├── barattolo.js barattoli tondi con tappo a vite
+│   ├── elettrico.js placche, scatole elettriche, coperchi ciechi e prolunghe
 │   ├── raccordi.js raccordi con filetto gas e portagomma, O-ring e guarnizioni
 │   ├── bastoncino.js bastoncino di zucchero a pezzi con perni
 │   ├── casetta.js  kit di Natale (casetta, lanterna, albero) su una cartolina col telaio, con la prova incastri
