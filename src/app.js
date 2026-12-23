@@ -839,6 +839,49 @@
         { sec: 'Stampa', id: 'copie', label: 'Quante', type: 'int', min: 1, max: 8, def: 2 },
       ],
     },
+    mappa: {
+      label: 'Quadro mappa',
+      params: [
+        { sec: 'Luogo', id: 'luogo', label: 'Cerca un luogo', type: 'luogo', def: null },
+        { sec: 'Luogo', id: 'latoM', label: 'Lato dell\'area', type: 'num', min: 300, max: 4000, step: 50, def: 1000, unit: 'm', help: 'Quanta città entra nel lato lungo del quadro. 800-1200 m va bene per un centro; con aree grandi restano leggibili solo le strade principali. Dopo lo scarico puoi stringere senza scaricare di nuovo.' },
+        { sec: 'Luogo', id: 'scarica', label: 'Scarica mappa', type: 'scarica', def: null },
+        { sec: 'Luogo', id: 'fonte', label: 'Dati della mappa', type: 'fonte', def: 'insieme', show: p => !!p.luogo },
+        { sec: 'Quadro', id: 'modo', label: 'Come si stampa', type: 'select', menu: true, def: 'strati', options: [['strati', 'Strati da incollare, un colore per foglio'], ['multi', 'Un pezzo solo multicolore (4 filamenti)']],
+          help: 'Strati: ogni foglio si stampa con un filamento solo; i palazzi salgono dal fondo e passano nei fori dei fogli, che così si allineano da soli. Multicolore: serve una stampante con AMS, ACE o simili.' },
+        { sec: 'Quadro', id: 'forma', label: 'Forma', type: 'select', def: 'rett', options: [['rett', 'Rettangolo'], ['tondo', 'Tondo']] },
+        { sec: 'Quadro', id: 'larghezza', label: 'Larghezza', type: 'num', min: 60, max: 600, step: 5, def: 200, unit: 'mm', help: 'Senza la cornice. Se non sta nel piatto si divide da solo in tessere.' },
+        { sec: 'Quadro', id: 'altezza', label: 'Altezza', type: 'num', min: 60, max: 600, step: 5, def: 200, unit: 'mm', show: p => p.forma !== 'tondo' },
+        { sec: 'Quadro', id: 'base', label: 'Spessore del fondo', type: 'num', min: 0.8, max: 5, step: 0.2, def: 1.6, unit: 'mm' },
+        { sec: 'Quadro', id: 'foglio', label: 'Spessore dei fogli', type: 'num', min: 0.4, max: 2, step: 0.2, def: 0.8, unit: 'mm', help: 'Nel multicolore è lo spessore dello strato colorato.' },
+        { sec: 'Quadro', id: 'gioco', label: 'Gioco dei fori', type: 'num', min: 0.05, max: 0.5, step: 0.05, def: 0.2, unit: 'mm', show: p => p.modo !== 'multi', help: 'Per lato, tra i palazzi e i fogli. Se i fogli entrano a fatica aumentalo.' },
+        { sec: 'Quadro', id: 'piatto', label: 'Lato del piatto', type: 'num', min: 150, max: 400, step: 1, def: 250, unit: 'mm', help: 'Anycubic Kobra S1: 250 mm.' },
+        { sec: 'Mappa', id: 'strade', label: 'Strade', type: 'select', def: 'vie', options: [['principali', 'Solo principali'], ['vie', 'Tutte le vie'], ['tutte', 'Anche vialetti e sentieri'], ['nessuna', 'Nessuna']] },
+        { sec: 'Mappa', id: 'larghMin', label: 'Strade larghe almeno', type: 'num', min: 0.8, max: 4, step: 0.1, def: 1.2, unit: 'mm', show: p => p.strade !== 'nessuna', help: 'Le strade larghe sono in scala, quelle strette si allargano fino a qui per essere stampabili.' },
+        { sec: 'Mappa', id: 'verde', label: 'Verde', type: 'bool', def: true },
+        { sec: 'Mappa', id: 'acqua', label: 'Acqua', type: 'bool', def: true },
+        { sec: 'Mappa', id: 'palazzi', label: 'Palazzi', type: 'bool', def: true },
+        { sec: 'Mappa', id: 'hStd', label: 'Altezza se manca nei dati', type: 'num', min: 3, max: 60, step: 1, def: 10, unit: 'm', show: p => p.palazzi, help: 'Quasi ovunque la maggior parte dei palazzi non ha l\'altezza nella mappa: quelli prendono questa.' },
+        { sec: 'Mappa', id: 'exagP', label: 'Esagera i palazzi', type: 'num', min: 0.5, max: 5, step: 0.1, def: 1.5, unit: '×' },
+        { sec: 'Mappa', id: 'nord', label: 'Freccia del nord', type: 'bool', def: true, help: 'La mappa ha sempre il nord in alto. La freccia sta nell\'angolo in alto a destra (in cima nel quadro tondo).' },
+        { sec: 'Mappa', id: 'colP', label: 'Palazzi del colore', type: 'select', def: 'terreno', options: [['terreno', 'Del terreno'], ['strade', 'Delle strade']], show: p => p.modo === 'multi' && p.palazzi },
+        { sec: 'Mappa', id: 'rilievo', label: 'Rilievo del terreno', type: 'bool', def: false, show: p => p.modo === 'multi', help: 'Colline e valli vere sotto la città. C\'è solo nel multicolore: i fogli da incollare sono piatti e non possono seguirle.' },
+        { sec: 'Mappa', id: 'exagT', label: 'Esagera il terreno', type: 'num', min: 0.5, max: 8, step: 0.1, def: 1.5, unit: '×', show: p => p.modo === 'multi' && p.rilievo },
+        { sec: 'Targhetta', id: 'targhetta', label: 'Targhetta in basso', type: 'bool', def: true },
+        { sec: 'Targhetta', id: 'titolo', label: 'Titolo', type: 'text', def: '', placeholder: 'vuoto = nome del luogo', show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'sotto', label: 'Riga sotto', type: 'text', def: '', placeholder: 'es. 12 giugno 2021', show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'coord', label: 'Coordinate', type: 'bool', def: true, show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'altTesto', label: 'Altezza titolo', type: 'num', min: 4, max: 25, step: 0.5, def: 8, unit: 'mm', show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'carattere', label: 'Carattere', type: 'select', def: 'tondo', options: FONT_OPTS, show: p => p.targhetta },
+        { sec: 'Segnaposto', id: 'segnaposto', label: 'Segnaposto', type: 'select', def: 'cuore', options: [['nessuno', 'Nessuno'], ['cuore', 'Cuore'], ['spilla', 'Spilla']], help: 'Un pezzo a parte da incollare, sul punto cercato.' },
+        { sec: 'Segnaposto', id: 'dimSegna', label: 'Dimensione', type: 'num', min: 2, max: 40, step: 0.5, def: 5, unit: 'mm', show: p => p.segnaposto !== 'nessuno', help: 'Sotto i 4 mm è un pezzo minuscolo: usa le pinzette per incollarlo.' },
+        { sec: 'Segnaposto', id: 'posSegna', label: 'Posizione', type: 'pad', def: [0, 0], show: p => p.segnaposto !== 'nessuno', help: 'Le frecce lo spostano sul quadro; il centro lo rimette sul punto cercato.' },
+        { sec: 'Cornice', id: 'cornice', label: 'Cornice', type: 'bool', def: true },
+        { sec: 'Cornice', id: 'largCornice', label: 'Larghezza cornice', type: 'num', min: 6, max: 40, step: 1, def: 14, unit: 'mm', show: p => p.cornice },
+        { sec: 'Cornice', id: 'gancio', label: 'Asole per appenderla', type: 'bool', def: true, show: p => p.cornice, help: 'Dietro, per la testa di una vite. La cornice deve essere larga almeno 14 mm.' },
+        ...[['colBase', 'Fondo e palazzi', '#f2efe6', p => p.modo !== 'multi'], ['colAcqua', 'Acqua', '#3f7fb5'], ['colVerde', 'Verde', '#6a9a55'], ['colTerreno', 'Terreno', '#d9cfb8'], ['colStrade', 'Strade', '#3b3f45'], ['colCornice', 'Cornice', '#2b2b2b', p => p.modo !== 'multi' && p.cornice], ['colSegna', 'Segnaposto', '#c8322b', p => p.modo !== 'multi' && p.segnaposto !== 'nessuno']]
+          .map(([id, label, def, show]) => ({ sec: 'Colori', id, label, type: 'color', def, show, ...(id === 'colStrade' ? { help: 'Nel multicolore cornice e segnaposto prendono il colore delle strade, per restare a 4 filamenti.' } : {}) })),
+      ],
+    },
     ripiano: {
       label: 'Mensola',
       params: [
@@ -1357,6 +1400,7 @@
     { id: 'vasi', title: 'Vasi', cat: 'Casa e giardino', desc: 'Vasi e fioriere per aromatiche, normali con sottovaso o autoirriganti.', modes: ['vaso'], thumb: 'vaso' },
     { id: 'barattoli', title: 'Barattoli', cat: 'Casa e giardino', desc: 'Barattoli tondi con tappo a vite: filetto grosso che si chiude con un giro solo, cinque misure o le tue, scritta, loghi e il tuo SVG sul tappo. Senza supporti.', modes: ['barattolo'], thumb: 'barattolo' },
     { id: 'supporti', title: 'Mensole, reggimensole e ganci', cat: 'Casa e giardino', desc: 'Mensole tipo MOSSLANDA con schienale e viti in alto, o piatte, in tante forme e divise in pezzi col carico massimo calcolato; squadre per mensole con rinforzo e viti, ganci a muro, appendiabiti, ganci sopra porta, per tubi e a S.', modes: ['ripiano', 'mensola', 'gancio'], thumb: 'gancio' },
+    { id: 'mappa', title: 'Quadro mappa', cat: 'Casa e giardino', desc: 'Un pezzo di città da appendere: palazzi, strade, verde e acqua veri, da un indirizzo o da coordinate. A strati da incollare, un colore per foglio, o multicolore con il rilievo del terreno; cornice, targhetta e segnaposto. Internet serve solo per scaricare la mappa.', modes: ['mappa'], thumb: 'mappa' },
     { id: 'tubi', title: 'Tubi e guarnizioni', cat: 'Casa e giardino', desc: 'Raccordi per tubi, fontane e irrigazione con filetto gas da 1/8" a 2", portagomma e incastro con O-ring per le fontane, dritti, a gomito, a T, a Y e tappi; O-ring AS568, anelli e guarnizioni piatte da stampare in TPU.', modes: ['raccordo', 'oring'], thumb: 'raccordo' },
     { id: 'powerbank', title: 'Powerbank', cat: 'Elettronica', desc: 'Scatola per un powerbank fai-da-te: celle 18650 con contatti a molla come le pile, quattro schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste.', modes: ['powerbank'], thumb: 'powerbank' },
     { id: 'schede', title: 'Box schede ESP', cat: 'Elettronica', desc: 'Scatola per un processore ESP e i suoi moduli, in fila sul fondo nei loro alloggi, piedini in su, USB che esce dalla parete. In costruzione, un passo alla volta.', modes: ['schede'], thumb: 'schede' },
@@ -1380,6 +1424,12 @@
   const genHist = new SPWB.History(100);
   const genSnap = (mode) => ({ mode: mode || state.mode, v: state.values[mode || state.mode] ? JSON.parse(JSON.stringify(state.values[mode || state.mode])) : null });
   const remember = (key, mode) => genHist.push(genSnap(mode), key);
+  // aggiunge a una mappa già scaricata i dati IGM della stessa area; dice se il browser li ha salvati
+  async function leggiIgm(file, id) {
+    const M = SPMAPPA.get(id); if (!M) throw new Error('prima scarica la mappa');
+    const igm = await SPIGM.estrai(file, M, (t) => setStatus(t, 'busy'));
+    return SPMAPPA.salva(Object.assign({}, M, { igm }));
+  }
   function values(mode) {
     const v = {};
     for (const p of MODES[mode].params) {
@@ -1420,6 +1470,8 @@
   }
   const fmtNum = (v, step) => { const d = step < 1 ? (String(step).split('.')[1] || '').length : 0; return Number(v).toFixed(d); };
 
+  // quadro mappa: luogo cercato ma non ancora scaricato
+  let mappaTesto = '', mappaCoord = ['', ''], mappaTrovati = [], mappaScelta = null, mappaOccupata = false, mappaAvvisi = [], igmFile = null, igmProv = '';
   function renderParams() {
     const mode = state.mode, v = values(mode);
     panel.innerHTML = '';
@@ -1529,6 +1581,88 @@
         const nb = row.querySelector('.nobg');
         if (nb) nb.addEventListener('change', () => { const pal = svgPal(cur.text, nb.checked); if (pal) apply(Object.assign({}, cur, { noBg: nb.checked, pal })); });
         const cl = row.querySelector('.clear'); if (cl) cl.addEventListener('click', () => apply(null, p.unuse));   // via il file: si torna al disegno di prima
+      } else if (p.type === 'luogo') {
+        // ricerca del luogo: parte solo con il pulsante o Invio
+        row.classList.add('luogo-row');
+        const sc = mappaScelta || v[p.id];
+        row.innerHTML = `<div class="svg-card"><label for="${idAttr}"><b>${p.label}</b></label>
+          <div class="luogo-in"><input class="txt" type="text" id="${idAttr}" value="${esc(mappaTesto)}" placeholder="es. Piazza Navona, Roma" autocomplete="off"><button type="button" class="btn cerca">Cerca</button></div>
+          ${mappaTrovati.length > 1 ? `<select class="txt" aria-label="Luoghi trovati">${mappaTrovati.map((q, i) => `<option value="${i}"${q === mappaScelta ? ' selected' : ''}>${esc(q.lungo || q.nome)}</option>`).join('')}</select>` : ''}
+          <div class="luogo-o">oppure le coordinate</div>
+          <div class="luogo-in"><input class="txt lat" type="text" inputmode="text" aria-label="Latitudine" placeholder="Latitudine" value="${esc(mappaCoord[0])}" autocomplete="off"><input class="txt lon" type="text" inputmode="text" aria-label="Longitudine" placeholder="Longitudine" value="${esc(mappaCoord[1])}" autocomplete="off"><button type="button" class="btn usa">Usa</button></div>
+          <div class="svg-hint">${sc ? `Centro: ${esc(sc.nome || 'coordinate')} (${(+sc.lat).toFixed(5)}, ${(+sc.lon).toFixed(5)})` : 'Le coordinate puoi anche incollarle tutte e due insieme nella prima casella, come le copi da una mappa web.'}</div></div>`;
+        const ti = row.querySelector('input'), bt = row.querySelector('.cerca'), sl = row.querySelector('select');
+        const la = row.querySelector('.lat'), lo = row.querySelector('.lon');
+        // coordinate incollate insieme in una casella: si dividono da sole
+        const dividi = (e) => { const c = SPMAPPA.coordinate(e.target.value); if (c) { la.value = c.lat; lo.value = c.lon; } };
+        const usa = () => {
+          const c = SPMAPPA.coordinate(la.value.trim().replace(',', '.') + '; ' + lo.value.trim().replace(',', '.'));
+          if (!c) { setStatus('Coordinate non valide: servono latitudine e longitudine, per esempio 41.8986 e 12.4769', 'err'); return; }
+          mappaCoord = [String(c.lat), String(c.lon)]; mappaTesto = ''; mappaTrovati = []; mappaScelta = { nome: '', lat: c.lat, lon: c.lon };
+          renderParams(); setStatus('Coordinate impostate: scegli il lato dell\'area e premi Scarica mappa', 'ok');
+        };
+        for (const x of [la, lo]) { x.addEventListener('input', dividi); x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); usa(); } }); }
+        row.querySelector('.usa').addEventListener('click', usa);
+        const go = async () => {
+          mappaTesto = ti.value.trim(); if (!mappaTesto || mappaOccupata) return;
+          mappaOccupata = true; bt.disabled = true; setStatus('Cerco il luogo…', 'busy');
+          try {
+            const r = await SPMAPPA.cerca(mappaTesto);
+            if (r.length) { mappaTrovati = r; mappaScelta = r[0]; mappaCoord = ['', '']; setStatus('Luogo trovato: scegli il lato dell\'area e premi Scarica mappa', 'ok'); }
+            else setStatus('Luogo non trovato: prova ad aggiungere la città, o scrivi le coordinate', 'err');
+          } catch (e) { setStatus('Ricerca non riuscita: ' + e.message, 'err'); }
+          mappaOccupata = false; if (state.mode === 'mappa') renderParams();
+        };
+        bt.addEventListener('click', go);
+        ti.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+        if (sl) sl.addEventListener('change', () => { mappaScelta = mappaTrovati[+sl.value]; renderParams(); });
+      } else if (p.type === 'scarica') {
+        row.classList.add('luogo-row');
+        const l = v.luogo, persa = l && mappePerse.has(l.id);
+        row.innerHTML = `<button type="button" class="btn primary scarica"${mappaScelta || l ? '' : ' disabled'}>Scarica mappa</button>
+          <div class="svg-hint">${persa ? 'Questa mappa non è in questo browser: premi Scarica mappa per riaverla.' : l ? `In uso: ${esc(l.nome || 'coordinate')}, ${fmtNum(l.lato, 1)} m, del ${esc(String(l.data).split('-').reverse().join('/'))}. ${mappaAvvisi.length ? 'Attenzione: ' + esc(mappaAvvisi.join('; ')) + '.' : 'Resta salvata nel browser, poi si lavora anche senza rete.'}` : 'Quella che vedi è una città inventata.'}</div>
+          <div class="svg-hint">Internet si usa solo premendo Cerca e Scarica: ai server pubblici arrivano il luogo cercato e l'area. Dati © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, quote: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a>.</div>`;
+        const bt = row.querySelector('.scarica');
+        bt.addEventListener('click', async () => {
+          const dove = mappaScelta || values('mappa').luogo; if (!dove || mappaOccupata) return;
+          mappaOccupata = true; bt.disabled = true;
+          try {
+            const { rif, avvisi } = await SPMAPPA.scarica(dove, +values('mappa').latoM, (t) => setStatus(t, 'busy'));
+            remember('mappa:' + rif.id, 'mappa');
+            Object.assign((state.values.mappa ||= {}), { luogo: rif }, mappaScelta ? { posSegna: [0, 0] } : {});
+            mappaScelta = null; mappaTrovati = []; save();
+            mappaAvvisi = avvisi;
+            // file IGM già scelto in questa sessione: si rilegge per la nuova area
+            if (igmFile) { try { await leggiIgm(igmFile, rif.id); } catch (e) { mappaAvvisi = avvisi.concat('dati IGM non letti: ' + e.message); } }
+            if (state.mode === 'mappa') { renderParams(); regen(); }
+          } catch (e) { setStatus('Mappa non scaricata: ' + e.message, 'err'); bt.disabled = false; }
+          mappaOccupata = false;
+        });
+      } else if (p.type === 'fonte') {
+        // da dove vengono i dati: OpenStreetMap, il file provinciale dell'IGM o i due insieme
+        row.classList.add('luogo-row');
+        const M = v.luogo && SPMAPPA.get(v.luogo.id), n1 = (x) => x.toFixed(1).replace('.', ',');
+        const riga = (f, nome) => { const c = SPIGM.conta(SPIGM.vista(M, f)); return `<label class="fonte-o"><input type="radio" name="fonte" value="${f}"${v.fonte === f ? ' checked' : ''}><span><b>${nome}</b><br>strade ${n1(c.strade)} km · verde ${n1(c.verde)} ettari · ${c.palazzi} palazzi</span></label>`; };
+        row.innerHTML = `<div class="sub">${esc(p.label)}</div>
+          ${M && M.igm ? `<div role="radiogroup" aria-label="${esc(p.label)}">${riga('osm', 'Solo OpenStreetMap')}${riga('igm', 'Solo IGM')}${riga('insieme', 'Insieme')}</div>` : '<div class="svg-hint">Mancano verde o strade? In Italia puoi aggiungere i dati ufficiali dell\'IGM: scarica il file della provincia, poi caricalo qui così com\'è.</div>'}
+          <div class="luogo-in"><select class="txt igm-p" aria-label="Provincia"><option value="">Provincia…</option>${SPIGM.PROVINCE.map(x => `<option${x === igmProv ? ' selected' : ''}>${x}</option>`).join('')}</select><a class="btn igm-s" target="_blank" rel="noopener">Scarica il file</a></div>
+          <button type="button" class="btn igm-c">${M && M.igm ? 'Carica un altro file IGM' : 'Carica il file IGM'}</button><input type="file" accept=".zip" hidden>
+          <div class="svg-hint">Il file è grande (Napoli 134 MB) e resta sul tuo computer: qui si legge solo la tua zona. Dati © <a href="https://www.igmi.org/it/dbsn-database-di-sintesi-nazionale" target="_blank" rel="noopener">IGM, DBSN</a>, licenza ODbL.</div>`;
+        const ps = row.querySelector('.igm-p'), sc = row.querySelector('.igm-s'), fi = row.querySelector('input[type=file]'), ca = row.querySelector('.igm-c');
+        const link = () => { igmProv = ps.value; if (igmProv) sc.href = SPIGM.indirizzo(igmProv); else sc.removeAttribute('href'); sc.setAttribute('aria-disabled', String(!igmProv)); };
+        link(); ps.addEventListener('change', link);
+        row.querySelectorAll('input[name=fonte]').forEach(r => r.addEventListener('change', () => { remember('fonte:' + r.value, 'mappa'); (state.values.mappa ||= {}).fonte = r.value; save(); regen(); }));
+        ca.disabled = !M; ca.addEventListener('click', () => fi.click());
+        fi.addEventListener('change', async () => {
+          const f = fi.files[0], l = values('mappa').luogo; if (!f || !l || mappaOccupata) return;
+          mappaOccupata = true; ca.disabled = true;
+          try {
+            const ok = await leggiIgm(f, l.id); igmFile = f;
+            mappaAvvisi = ok ? [] : ['il browser non salva i dati IGM: restano fino a quando chiudi la pagina'];
+            if (state.mode === 'mappa') { renderParams(); regen(); }
+          } catch (e) { console.error(e); setStatus('Dati IGM non letti: ' + e.message, 'err'); ca.disabled = false; fi.value = ''; }
+          mappaOccupata = false;
+        });
       } else if (p.type === 'pad') {
         // croce di frecce per spostare la scritta: 1 mm a clic (0,2 mm tenendo premuto Maiusc), il centro la rimette al centro.
         // Con move/center (pallina) le frecce cambiano altri valori, per esempio lato e altezza sulla sfera
@@ -1822,7 +1956,7 @@
   function plateParts(res) {
     const wrap = $('#plateWrap'), sel = $('#plateSel');
     if (!res.bed) { wrap.hidden = true; return res.parts; }
-    const { units, n } = packPlates(res.parts, res.bed);
+    const { units, n } = packPlates(res.parts, res.bed, res.piattiColore);
     if (plateView !== 'montata' && plateView !== 'tutti' && +plateView >= n) plateView = 'montata';
     const names = Array.from({ length: n }, (_, k) => units.filter(u => u.plate === k).map(u => u.name.replace(/^Mensola pezzo /, 'pezzo ').replace(/^Perni.*/, 'perni')).join(' + '));
     sel.innerHTML = [['montata', 'Montata'], ...(n > 1 ? [['tutti', `Tutti i piatti (${n})`]] : []), ...names.map((t, k) => [String(k), `Piatto ${k + 1}: ${t}`])]
@@ -1985,9 +2119,19 @@
     b.classList.toggle('indet', f === true);
     b.firstElementChild.style.width = typeof f === 'number' ? Math.round(Math.max(0.02, Math.min(1, f)) * 100) + '%' : '';
   }
+  const mappePerse = new Set();   // mappe che non sono in questo browser
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(regen, ms); }
   function regen() {
     if (!G) return;
+    // quadro mappa: la mappa scaricata sta nell'archivio del browser, si legge la prima volta che serve
+    if (state.mode === 'mappa') {
+      const l = values('mappa').luogo;
+      if (l && l.id && !SPMAPPA.get(l.id) && !mappePerse.has(l.id)) {
+        setStatus('Leggo la mappa salvata…', 'busy');
+        SPMAPPA.carica(l.id).then(m => { if (!m) mappePerse.add(l.id); if (state.mode === 'mappa') { renderParams(); regen(); } });
+        return;
+      }
+    }
     setStatus('Generazione…', 'busy');
     requestAnimationFrame(() => setTimeout(() => {
       try { showResult(G.build(state.mode, values(state.mode))); }
@@ -2025,7 +2169,8 @@
     return units;
   }
   // pezzi grandi (res.bed = lato del piatto): ogni pezzo su un piatto, a file, quanti ce ne stanno; piatti in griglia come in Taglia
-  function packPlates(parts, bed) {
+  // con piattiColore (quadro mappa) su un piatto vanno solo pezzi con gli stessi colori: si stampa ognuno col suo filamento
+  function packPlates(parts, bed, perColore) {
     const units = printUnits(parts), gap = 8, M = 3, plates = [];
     const dims = (u) => [u.max[0] - u.min[0], u.max[1] - u.min[1]];
     const put = (pl, u) => {
@@ -2035,9 +2180,10 @@
       if (y + d > bed - M + 1e-6 && pl.rows.length) return false;
       pl.rows.push({ y, h: d, x: M + w + gap }); u.lx = M; u.ly = y; return true;
     };
-    for (const u of [...units].sort((a, b) => dims(b)[1] - dims(a)[1] || dims(b)[0] - dims(a)[0])) {
-      let pl = plates.find(q => put(q, u));
-      if (!pl) { pl = { rows: [], i: plates.length }; plates.push(pl); put(pl, u); }
+    for (const u of perColore ? units : [...units].sort((a, b) => dims(b)[1] - dims(a)[1] || dims(b)[0] - dims(a)[0])) {   // coi colori resta l'ordine di montaggio
+      const col = perColore ? u.members.map(m => m.part.color).join() : '';
+      let pl = plates.find(q => q.col === col && put(q, u));
+      if (!pl) { pl = { rows: [], i: plates.length, col }; plates.push(pl); put(pl, u); }
       u.plate = pl.i;
     }
     const n = plates.length, v = Math.sqrt(n), cols = v > Math.round(v) ? Math.round(v) + 1 : Math.round(v);
@@ -2048,34 +2194,49 @@
     return { units, n };
   }
   // 3MF con i piatti nel formato di Bambu Studio (lo leggono Anycubic Slicer Next, Bambu Studio e OrcaSlicer), come quello di Taglia
+  // impostazioni del progetto (stampante, profilo, colori dei filamenti). Senza, lo slicer tratta il file come semplici modelli:
+  // crea i piatti ma centra tutto il gruppo di pezzi sul primo, e i pezzi finiscono fuori posto
+  function projectSettings(colors) {
+    const P = window.SPLAB_KS1, n = Math.max(1, colors.length), rip = (v) => Array(n).fill(v), o = Object.assign({}, P.base);
+    for (const k in P.fil) o[k] = rip(P.fil[k]);
+    o.filament_colour = colors.length ? colors.map(c => String(c).toUpperCase()) : ['#F2F2F2'];
+    o.flush_volumes_matrix = Array.from({ length: n * n }, (_, i) => (i % (n + 1) ? '280' : '0'));
+    o.flush_volumes_vector = Array(2 * n).fill('140');
+    o.different_settings_to_system = Array(n + 2).fill('');
+    return JSON.stringify(o, null, 4);
+  }
   function build3MFPlates(res, title) {
-    const { units, n } = packPlates(res.parts, res.bed);
+    const { units, n } = packPlates(res.parts, res.bed, res.piattiColore);
     const uuid = (a, b) => `${a.toString(16).padStart(8, '0')}-5353-4c03-9d28-${b.toString(16).padStart(12, '0')}`;
     const NS = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"', BNS = 'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"';
     const meshXML = (mesh) => { const { pos, tri } = mesh, o = ['<mesh><vertices>']; for (let k = 0; k < pos.length; k += 3) o.push(`<vertex x="${n4(pos[k])}" y="${n4(pos[k + 1])}" z="${n4(pos[k + 2])}"/>`); o.push('</vertices><triangles>'); for (let k = 0; k < tri.length; k += 3) o.push(`<triangle v1="${tri[k]}" v2="${tri[k + 1]}" v3="${tri[k + 2]}"/>`); o.push('</triangles></mesh>'); return o.join(''); };
     const files = [], rootObjs = [], items = [], cfg = [], plates = Array.from({ length: n }, () => []);
+    const colors = [...new Set(units.flatMap(u => u.members.map(m => m.part.color)).filter(Boolean))], extOf = (m) => Math.max(1, colors.indexOf(m.part.color) + 1);
+    const plName = (k) => (res.piattiColore ? units.filter(u => u.plate === k).map(u => u.name).join(' + ').slice(0, 60) : `Piatto ${k + 1}`);
     let id = 0;
     units.forEach((u, i) => {
       const path = `3D/Objects/object_${i + 1}.model`, mids = u.members.map(() => ++id), oid = ++id;
       files.push([path, `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS} ${BNS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n${u.members.map((m, k) => `  <object id="${mids[k]}" p:UUID="${uuid(i + 1, 10 + k)}" type="model">${meshXML(m.mesh)}</object>`).join('\n')}\n </resources>\n <build/>\n</model>`]);
       rootObjs.push(`  <object id="${oid}" p:UUID="${uuid(i + 1, 2)}" type="model">\n   <components>\n${mids.map((m, k) => `    <component p:path="/${path}" objectid="${m}" p:UUID="${uuid(i + 1, 100 + k)}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`).join('\n')}\n   </components>\n  </object>`);
       items.push(`  <item objectid="${oid}" p:UUID="${uuid(i + 1, 4)}" transform="1 0 0 0 1 0 0 0 1 ${n4(u.tx)} ${n4(u.ty)} ${n4(u.tz)}" printable="1"/>`);
-      cfg.push(`  <object id="${oid}">\n    <metadata key="name" value="${esc(u.name)}"/>\n    <metadata key="extruder" value="1"/>\n${u.members.map((m, k) => `    <part id="${mids[k]}" subtype="normal_part">\n      <metadata key="name" value="${esc(m.part.name)}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>`).join('\n')}\n  </object>`);
+      cfg.push(`  <object id="${oid}">\n    <metadata key="name" value="${esc(u.name)}"/>\n    <metadata key="extruder" value="${extOf(u.members[0])}"/>\n${u.members.map((m, k) => `    <part id="${mids[k]}" subtype="normal_part">\n      <metadata key="name" value="${esc(m.part.name)}"/>\n${colors.length > 1 ? `      <metadata key="extruder" value="${extOf(m)}"/>\n` : ''}      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>`).join('\n')}\n  </object>`);
       plates[u.plate].push(oid);
     });
     let ident = 100;
-    const cfgPlates = plates.map((ids, k) => `  <plate>\n    <metadata key="plater_id" value="${k + 1}"/>\n    <metadata key="plater_name" value="Piatto ${k + 1}"/>\n    <metadata key="locked" value="false"/>\n${ids.map(o => `    <model_instance>\n      <metadata key="object_id" value="${o}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${ident++}"/>\n    </model_instance>`).join('\n')}\n  </plate>`);
+    const cfgPlates = plates.map((ids, k) => `  <plate>\n    <metadata key="plater_id" value="${k + 1}"/>\n    <metadata key="plater_name" value="${esc(plName(k))}"/>\n    <metadata key="locked" value="false"/>\n${ids.map(o => `    <model_instance>\n      <metadata key="object_id" value="${o}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${ident++}"/>\n    </model_instance>`).join('\n')}\n  </plate>`);
     const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS} ${BNS}>\n <metadata name="Application">BambuStudio-02.00.00.00</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Designer">SP Lab</metadata>\n <metadata name="CreationDate">${new Date().toISOString().slice(0, 10)}</metadata>\n <resources>\n${rootObjs.join('\n')}\n </resources>\n <build p:UUID="${uuid(0, 5)}">\n${items.join('\n')}\n </build>\n</model>`;
     const rels = (list) => `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n${list.join('\n')}\n</Relationships>`;
     const ct = `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="config" ContentType="text/xml"/>\n</Types>`;
     return zip([['[Content_Types].xml', ct], ['_rels/.rels', rels([' <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'])], ['3D/3dmodel.model', model],
       ['3D/_rels/3dmodel.model.rels', rels(files.map(([pth], i) => ` <Relationship Target="/${pth}" Id="rel-${i + 1}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>`))], ...files,
-      ['Metadata/model_settings.config', `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${cfg.join('\n')}\n${cfgPlates.join('\n')}\n</config>\n`]]);
+      ['Metadata/model_settings.config', `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${cfg.join('\n')}\n${cfgPlates.join('\n')}\n</config>\n`],
+      // il profilo è della Kobra S1: con un piatto di altra misura la griglia non tornerebbe
+      ...(+res.bed === 250 ? [['Metadata/project_settings.config', projectSettings(colors)]] : [])]);
   }
   const n4 = (v) => { const s = (Math.round(v * 10000) / 10000).toString(); return s === '-0' ? '0' : s; };
   const hex8 = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c.toUpperCase() + 'FF' : '#808080FF');
   function build3MF(res, title) {
-    if (res.bed && !res.parts.some(p => p.color)) return build3MFPlates(res, title);
+    if (res.bed && (res.piattiColore || !res.parts.some(p => p.color))) return build3MFPlates(res, title);
     const units = layoutForPrint(res.parts);
     // colori come materiali base: gli slicer li mostrano e li propongono come filamenti
     const colors = [...new Set(units.flatMap(u => u.members.map(m => m.part.color)).filter(Boolean))];
@@ -2202,6 +2363,7 @@ ${build}</build>
       return `raccordo_${v.forma}_${ks.map(one).join('_')}`.replace(/\./g, ',');
     }
     if (state.mode === 'collare') { const nm = String(v.davanti || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24); return `medaglietta_${v.forma}${nm ? '_' + nm : ''}`; }
+    if (state.mode === 'mappa') return `quadro-mappa_${String(v.titolo || (v.luogo && v.luogo.nome) || (v.luogo ? 'coordinate' : 'esempio')).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)}_${v.modo === 'multi' ? 'multicolore' : 'strati'}_${v.larghezza}mm`;
     if (state.mode === 'placca') return `placca-${v.marca}_${v.nmod}moduli${v.chiusa ? '_chiusa' : ''}${v.prova ? '_prova' : ''}`;
     if (state.mode === 'scatolaEl') return `scatola-${v.scatola}_${v.tipo}_${v.profondita}mm`;
     if (state.mode === 'coperchioEl') return `coperchio-${v.scatola}${v.foro === 'tondo' ? '_foro' + v.diametro : v.foro === 'rett' ? '_foro' + v.foroL + 'x' + v.foroA : ''}`;

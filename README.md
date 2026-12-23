@@ -10,7 +10,7 @@ SP Lab è un laboratorio per la stampa 3D che funziona interamente nel browser, 
 - **Taglia**: apri un tuo STL o 3MF che verrebbe male con i supporti e lo dividi in pezzi che si stampano senza, con i fori per i perni, già girati e messi sui piatti.
 - **Texture**: apri un STL o 3MF e gli dai una superficie in rilievo (maglia, pietra, legno, nido d'ape, la tua immagine…), con fondo e sopra lisci e un pennello per scegliere dove.
 
-Non serve installare niente e non serve internet: è un'unica pagina HTML, con menu, scorciatoie e Annulla come un'app da computer.
+Non serve installare niente e non serve internet (solo il Quadro mappa lo usa, quando gli chiedi di scaricare una mappa): è un'unica pagina HTML, con menu, scorciatoie e Annulla come un'app da computer.
 
 ![Pagina iniziale di SP Lab](docs/img/home.png)
 
@@ -59,6 +59,7 @@ La pagina iniziale mostra un riquadro per ogni generatore, tre per riga, con la 
 | **Vite** | Vite con filetto metrico ISO da M3 a M30 (o misura libera), cinque tipi di testa | 1 |
 | **Bullone** | Vite con dado (esagonale, zigrinato o ad alette) e rondelle, già avvitabili tra loro | da 2 a 4 |
 | **Perno** | Perno a scatto per unire pezzi stampati, spina liscia o perno con testa e foro per coppiglia | 1, più le piastrine di prova |
+| **Quadro mappa** | Città vera da un indirizzo o da coordinate, a strati da incollare o multicolore con il rilievo, con cornice, targhetta e segnaposto | 1 foglio per colore, cornice, segnaposto |
 
 ### Natale
 ![Pallina, calza con nome, albero a spirale e lanterna](docs/img/natale.png)
@@ -257,6 +258,24 @@ Reggimensole e ganci si stampano **sdraiati sul fianco**: gli strati seguono il 
   - *a S*: apertura sopra e sotto e lunghezza del gambo;
   - per tutti: larghezza e spessore del gancio, sporgenza, raggio della curva, altezza della punta, inclinazione e pallino in punta;
   - orientamento di stampa sul fianco (robusto) o sulla schiena (comodo per gli appendiabiti lunghi).
+
+### Quadro mappa
+
+Un pezzo di città da appendere, con palazzi, strade, verde e acqua veri presi da OpenStreetMap.
+
+1. In *Luogo* scrivi un indirizzo o incolla il link lungo di una mappa web e premi **Cerca**; oppure scrivi latitudine e longitudine nelle due caselle sotto (o incollale insieme nella prima) e premi **Usa**.
+2. Scegli il lato dell'area (300–4000 m; 800–1200 va bene per un centro) e premi **Scarica mappa**. La mappa resta salvata nel browser: poi si lavora senza rete. Se i server pubblici sono pieni SP Lab riprova da solo per una ventina di secondi.
+
+- **Strati da incollare** (di base): un foglio per colore, ognuno su un piatto suo e stampato con un filamento solo. I palazzi stanno tutti sul fondo e passano dai fori dei fogli (acqua, verde, terreno, strade), che così si allineano da soli. L'ordine è quello dei numeri nei nomi e dei piatti: 1 fondo coi palazzi, poi acqua, verde, terreno, strade (quelli che nella zona non ci sono si saltano e i numeri si stringono). Prova i fogli a secco, poi un velo di colla; alla fine segnaposto e cornice. Se entrano a fatica aumenta *Gioco dei fori*.
+- **Multicolore**: un pezzo solo con 4 filamenti (terreno, strade, verde, acqua); i palazzi prendono il colore del terreno o delle strade. Solo qui c'è il **rilievo del terreno**, perché i fogli piatti non possono seguire una collina.
+- **Altezze**: quasi ovunque la maggior parte dei palazzi non ha l'altezza nei dati. Quelli prendono *Altezza se manca nei dati*; la scheda dice quanti sono.
+- **Dati IGM** (solo Italia, facoltativi): se in OpenStreetMap mancano verde o strade, dopo lo scarico scegli la provincia in *Dati della mappa*, premi **Scarica il file** e poi **Carica il file IGM** con lo zip così com'è. SP Lab legge solo la tua zona, senza mandare niente in rete, e mostra quanti km di strade, ettari di verde e palazzi ha ogni fonte: scegli *Solo OpenStreetMap*, *Solo IGM* o *Insieme*. Il verde dell'IGM comprende anche terreni incolti, campi e orti. Per i vialetti scegli *Anche vialetti e sentieri*.
+- Il **nord** è sempre in alto, con una freccia nell'angolo (si può togliere).
+- **Targhetta** col nome, una riga libera e le coordinate; **segnaposto** a cuore o spilla da incollare; **cornice** con le asole per le viti.
+- **Quadri grandi**: sopra la misura del piatto si divide in tessere, coi giunti dei fogli sfalsati; la cornice si divide in lati a 45°.
+- Il 3MF si apre come progetto per la Kobra S1 (0,20 mm Standard, PLA), coi piatti e i colori già impostati; con un piatto di misura diversa da 250 mm non contiene la stampante e i pezzi vanno disposti nello slicer. Prima di un quadro intero stampane uno da 80 mm per provare il gioco.
+
+Internet si usa solo premendo *Cerca* e *Scarica mappa*: ai server pubblici arrivano il luogo cercato e l'area. Se vendi o pubblichi il quadro lascia la scritta incisa dietro: la licenza dei dati chiede di citare la fonte.
 
 ### Tubi e guarnizioni
 Due schede: **Raccordi** e **O-ring**. Le misure sono quelle standard, così i pezzi stampati si avvitano su rubinetti, pompe e raccordi comprati.
@@ -522,6 +541,9 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── cassetti.js cassetti modulari a mattoncino
 │   ├── barattolo.js barattoli tondi con tappo a vite
 │   ├── elettrico.js placche, scatole elettriche, coperchi ciechi e prolunghe
+│   ├── mappa-dati.js ricerca e scarico delle mappe, conversione in metri, archivio nel browser
+│   ├── mappa-igm.js lettore del file provinciale IGM (File Geodatabase) e unione con OpenStreetMap
+│   ├── mappa.js    quadro mappa: fogli, multicolore, rilievo, cornice
 │   ├── raccordi.js raccordi con filetto gas e portagomma, O-ring e guarnizioni
 │   ├── bastoncino.js bastoncino di zucchero a pezzi con perni
 │   ├── casetta.js  kit di Natale (casetta, lanterna, albero) su una cartolina col telaio, con la prova incastri
@@ -535,7 +557,7 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── make-logos.mjs  rigenera src/logos.js dagli STL dei loghi
 │   ├── make-gusci.mjs  rigenera src/gusci.js dagli STL delle cover già fatte
 │   └── make-emoji.mjs  rigenera src/emoji.js dai Fluent Emoji
-├── test/           npm test (taglio su forme di prova), node test/texture.mjs, node test/cli.mjs modello.stl
+├── test/           npm test (taglio su forme di prova), node test/texture.mjs, node test/mappa.mjs, node test/cli.mjs modello.stl
 └── docs/img/       immagini per questo README
 ```
 
@@ -586,6 +608,8 @@ Per cambiare i caratteri delle scritte modifica l'elenco in `tools/make-fonts.mj
 - Disegni **[Fluent Emoji](https://github.com/microsoft/fluentui-emoji)** © Microsoft Corporation, licenza MIT (testo completo in [LICENSE-fluent-emoji.txt](LICENSE-fluent-emoji.txt), riportato anche dentro la pagina).
 - Misure del OnePlus Nord dalla scheda tecnica e dalla foto del retro su oneplus.com. OnePlus è un marchio di OnePlus Technology; SP Lab non è collegato a OnePlus. Motorola è un marchio di Motorola Trademark Holdings; SP Lab non è collegato a Motorola.
 - Misure degli iPhone dai disegni quotati di Apple (*Accessory Design Guidelines*, developer.apple.com). iPhone è un marchio di Apple Inc.; SP Lab non è collegato ad Apple.
+- Dati IGM: **[Database di Sintesi Nazionale (DBSN)](https://www.igmi.org/it/dbsn-database-di-sintesi-nazionale)** © Istituto Geografico Militare, licenza ODbL.
+- Mappe © **[OpenStreetMap contributors](https://www.openstreetmap.org/copyright)**, licenza ODbL, tramite Overpass API e Nominatim. Quote: **[Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md)** su AWS Open Data.
 - Loghi **SP** e ritratto © Procolo Carannante.
 
 ## Licenza

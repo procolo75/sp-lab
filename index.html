@@ -76,6 +76,19 @@ header .face-top svg { display: block; width: 100%; height: 100%; }
 .svg-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .svg-btns .btn { font-size: 13px; padding: 6px 10px; cursor: pointer; }
 .svg-card .help { margin: 0; }
+.row.luogo-row { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block: 4px; }
+.luogo-row .scarica { justify-self: start; }
+.luogo-row a { color: var(--accent); }
+.luogo-in { display: flex; gap: 8px; }
+.luogo-in .txt { flex: 1; min-width: 0; }
+.luogo-o { font-size: 12px; color: var(--muted); }
+.luogo-row .scarica:disabled, .luogo-in .btn:disabled { opacity: .5; cursor: default; }
+.luogo-row select.txt { width: 100%; }
+.luogo-in select.igm-p { flex: 1; width: auto; }
+.luogo-row a.btn { text-decoration: none; color: inherit; }
+.luogo-row a.btn[aria-disabled=true] { opacity: .5; pointer-events: none; }
+.luogo-row .igm-c { justify-self: start; }
+.fonte-o { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; font-size: 12px; cursor: pointer; }
 .svg-nobg { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); cursor: pointer; }
 .logo-ins { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .logo-ins .chip { font: 500 12px var(--f-ui); padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--field); color: var(--ink); cursor: pointer; }
@@ -359,7 +372,7 @@ table.pieces td.bad { color: var(--err); }
       <div class="home-in">
         <p class="lead">Scegli cosa stampare, regola le misure e scarica il file <b>3MF</b> pronto per lo slicer. Con <b>Taglia</b> dividi un tuo modello in pezzi che si stampano senza supporti, con <b>Texture</b> gli dai una superficie in rilievo.</p>
         <div id="cats"></div>
-        <footer class="sig"><span>Funziona offline, nel browser · disegni <a href="https://github.com/microsoft/fluentui-emoji" target="_blank" rel="noopener">Fluent Emoji</a> © Microsoft, licenza MIT</span></footer>
+        <footer class="sig"><span>Funziona offline, nel browser (internet serve solo per scaricare le mappe) · disegni <a href="https://github.com/microsoft/fluentui-emoji" target="_blank" rel="noopener">Fluent Emoji</a> © Microsoft, licenza MIT</span></footer>
       </div>
     </section>
     <main id="genView" hidden>
@@ -13083,6 +13096,911 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
 
 </script>
 <script>
+// Dati del Quadro mappa: ricerca del luogo, scarico da OpenStreetMap e conversione in una mappa compatta in metri.
+// La rete si usa solo quando l'utente preme Cerca o Scarica: qui niente parte da solo.
+// Mappa: { v, id, nome, lat, lon, lato, data, palazzi: [{ h, r }], verde: [r], acqua: [r], strade: [{ w, k, l }], piazze: [r], quote }
+//   coordinate in metri dal centro, x = est, y = nord; r = lista di anelli (pieni e vuoti alternati), l = spezzata; h = altezza in metri o null;
+//   k = 1 strade principali, 2 vie, 3 vialetti e sentieri; quote = { n, z } griglia n × n da sud-ovest, a righe verso nord, metri sul mare
+(function (root) {
+  // z e lz4 sono le due macchine dietro overpass-api.de: spesso una è piena e l'altra no, e il browser resta sempre sulla stessa
+  const OVERPASS = ['https://z.overpass-api.de/api/interpreter', 'https://lz4.overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
+  const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
+  const RAD = Math.PI / 180, NQ = 65;
+
+  // ---------- luogo scritto dall'utente ----------
+  // coordinate scritte a mano o dentro un link di una mappa web; null se è un indirizzo
+  function coordinate(t) {
+    t = String(t || '').trim();
+    // gradi, minuti e secondi: 41°53'55.0"N 12°28'36.8"E
+    const g = t.match(/^(\d{1,3})°\s*(\d{1,2})['′’]\s*(\d{1,2}(?:[.,]\d+)?)["″”]\s*([NS])[\s,;]*(\d{1,3})°\s*(\d{1,2})['′’]\s*(\d{1,2}(?:[.,]\d+)?)["″”]\s*([EWO])$/i);
+    if (g) {
+      const v = (a, b, c, neg) => +((+a + b / 60 + c.replace(',', '.') / 3600) * (neg ? -1 : 1)).toFixed(6), lat = v(g[1], g[2], g[3], /s/i.test(g[4])), lon = v(g[5], g[6], g[7], /[wo]/i.test(g[8]));
+      return Math.abs(lat) <= 84 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+    }
+    const N = '(-?\\d{1,3}(?:\\.\\d+)?)';
+    const pats = [new RegExp(`!3d${N}!4d${N}`), new RegExp(`#map=[\\d.]+/${N}/${N}`), new RegExp(`mlat=${N}&mlon=${N}`), new RegExp(`@${N},${N}`), new RegExp(`[?&](?:q|query|ll|center|destination)=(?:loc:)?${N}(?:,|%2C)\\+?${N}`, 'i')];
+    let m = null;
+    if (/^https?:/i.test(t)) { for (const p of pats) if ((m = t.match(p))) break; }
+    else m = t.match(new RegExp(`^\\(?\\s*${N}\\s*°?\\s*[,; ]\\s*${N}\\s*°?\\s*\\)?$`)) || (t.match(/^(-?\d{1,3}),(\d+)\s*[;, ]\s*(-?\d{1,3}),(\d+)$/) || []).reduce((a, x, i) => (i === 0 ? [x] : i === 1 ? [a[0], x] : i === 2 ? [a[0], a[1] + '.' + x] : i === 3 ? [...a, x] : [a[0], a[1], a[2] + '.' + x]), null);
+    if (!m) return null;
+    const lat = +m[1], lon = +m[2];
+    return isFinite(lat) && isFinite(lon) && Math.abs(lat) <= 84 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+  }
+
+  async function chiedi(url, opt, sec) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), sec * 1000);
+    try {
+      const r = await fetch(url, Object.assign({ signal: ac.signal, credentials: 'omit' }, opt));
+      if (!r.ok) throw new Error('risposta ' + r.status);
+      return opt && opt.blob ? await r.blob() : await r.json();
+    } finally { clearTimeout(t); }
+  }
+  async function cerca(testo) {
+    const c = coordinate(testo);
+    if (c) return [{ nome: '', lat: c.lat, lon: c.lon }];
+    if (/^https?:/i.test(String(testo).trim())) throw new Error('nel link non ci sono coordinate: apri il link nel browser e copia l\'indirizzo lungo, oppure le coordinate');
+    let r;
+    try { r = await chiedi(`${NOMINATIM}?format=jsonv2&limit=5&accept-language=it&q=${encodeURIComponent(testo)}`, {}, 20); }
+    catch (e) { throw new Error('la ricerca non risponde: controlla la connessione o scrivi le coordinate'); }
+    return r.map(q => ({ nome: String(q.name || q.display_name.split(',')[0]), lungo: String(q.display_name), lat: +q.lat, lon: +q.lon }));
+  }
+
+  // ---------- geometria piana ----------
+  // Douglas-Peucker (iterativo) su una spezzata
+  function semplifica(pts, tol) {
+    if (pts.length < 3) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const st = [[0, pts.length - 1]];
+    while (st.length) {
+      const [a, b] = st.pop(), [ax, ay] = pts[a], dx = pts[b][0] - ax, dy = pts[b][1] - ay, L2 = dx * dx + dy * dy;
+      let best = tol * tol, at = -1;
+      for (let i = a + 1; i < b; i++) {
+        const px = pts[i][0] - ax, py = pts[i][1] - ay, t = L2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / L2)) : 0;
+        const d = (px - t * dx) ** 2 + (py - t * dy) ** 2;
+        if (d > best) { best = d; at = i; }
+      }
+      if (at > 0) { keep[at] = 1; st.push([a, at], [at, b]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+  }
+  const areaDi = (q) => { let a = 0; for (let i = 0; i < q.length; i++) { const p = q[i], n = q[(i + 1) % q.length]; a += p[0] * n[1] - n[0] * p[1]; } return a / 2; };
+  // anello semplificato: parte dal punto più lontano dal primo, così la chiusura non pesa
+  function semplificaAnello(r, tol) {
+    let far = 0, bd = -1;
+    for (let i = 1; i < r.length; i++) { const d = (r[i][0] - r[0][0]) ** 2 + (r[i][1] - r[0][1]) ** 2; if (d > bd) { bd = d; far = i; } }
+    if (!far) return r;
+    return [...semplifica(r.slice(0, far + 1), tol).slice(0, -1), ...semplifica([...r.slice(far), r[0]], tol).slice(0, -1)];
+  }
+  // ritaglio di un anello sul quadrato ±H (Sutherland-Hodgman)
+  function ritaglia(r, H) {
+    for (const [ax, s] of [[0, 1], [0, -1], [1, 1], [1, -1]]) {
+      const out = [], inn = (p) => p[ax] * s <= H;
+      for (let i = 0; i < r.length; i++) {
+        const a = r[i], b = r[(i + 1) % r.length], ia = inn(a), ib = inn(b);
+        if (ia) out.push(a);
+        if (ia !== ib) { const t = (H * s - a[ax]) / (b[ax] - a[ax]); out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); }
+      }
+      r = out; if (r.length < 3) return null;
+    }
+    return r;
+  }
+  // tratti di spezzata dentro il quadrato ±H
+  function ritagliaLinea(l, H) {
+    const out = []; let cur = null;
+    for (let i = 0; i + 1 < l.length; i++) {
+      const a = l[i], b = l[i + 1]; let t0 = 0, t1 = 1, ok = true;
+      for (const ax of [0, 1]) {
+        const d = b[ax] - a[ax];
+        if (Math.abs(d) < 1e-9) { if (Math.abs(a[ax]) > H) ok = false; continue; }
+        const u = (-H - a[ax]) / d, v = (H - a[ax]) / d;
+        t0 = Math.max(t0, Math.min(u, v)); t1 = Math.min(t1, Math.max(u, v));
+      }
+      if (!ok || t0 >= t1) { cur = null; continue; }
+      const at = (t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      if (!cur || t0 > 0) { cur = [t0 > 0 ? at(t0) : a]; out.push(cur); }
+      cur.push(t1 < 1 ? at(t1) : b);
+      if (t1 < 1) cur = null;
+    }
+    return out;
+  }
+  const stesso = (a, b) => Math.abs(a[0] - b[0]) < 0.02 && Math.abs(a[1] - b[1]) < 0.02;
+  // unisce spezzate per gli estremi; verso = true: solo fine con inizio (le linee di costa hanno un verso)
+  function catene(ways, verso) {
+    const left = ways.filter(w => w.length > 1).map(w => w.slice()), out = [];
+    while (left.length) {
+      let c = left.pop(), go = true;
+      while (go && !(c.length > 3 && stesso(c[0], c[c.length - 1]))) {
+        go = false;
+        for (let i = 0; i < left.length; i++) {
+          const w = left[i], e = c[c.length - 1], s = c[0];
+          if (stesso(e, w[0])) c = c.concat(w.slice(1));
+          else if (stesso(s, w[w.length - 1])) c = w.concat(c.slice(1));
+          else if (!verso && stesso(e, w[w.length - 1])) c = c.concat(w.slice().reverse().slice(1));
+          else if (!verso && stesso(s, w[0])) c = w.slice().reverse().concat(c.slice(1));
+          else continue;
+          left.splice(i, 1); go = true; break;
+        }
+      }
+      out.push(c);
+    }
+    return out;
+  }
+  // mare dalle linee di costa: la terra sta a sinistra del verso della linea, l'acqua a destra. Anelli da leggere pari-dispari, o null
+  function mare(coste, H) {
+    if (!coste.length) return null;
+    const box = [[-H, -H], [H, -H], [H, H], [-H, H]], rings = [], isole = [], tratti = [];
+    for (const c of catene(coste, true)) {
+      const chiusa = stesso(c[0], c[c.length - 1]), dentro = c.every(p => Math.abs(p[0]) < H && Math.abs(p[1]) < H);
+      if (chiusa && dentro) { (areaDi(c) > 0 ? isole : rings).push(c.slice(0, -1)); continue; }
+      const t = ritagliaLinea(c, H);
+      // una linea chiusa tagliata dal bordo può cominciare a metà di un tratto: ricucio fine e inizio
+      if (chiusa && t.length > 1 && stesso(t[0][0], t[t.length - 1][t[t.length - 1].length - 1])) t[0] = t.pop().concat(t[0].slice(1));
+      tratti.push(...t);
+    }
+    // posizione lungo il bordo in senso orario partendo dall'angolo in basso a sinistra; -1 se il punto non è sul bordo
+    const pos = ([x, y]) => (Math.abs(x + H) < 0.01 ? y + H : Math.abs(y - H) < 0.01 ? 2 * H + x + H : Math.abs(x - H) < 0.01 ? 4 * H + H - y : Math.abs(y + H) < 0.01 ? 6 * H + H - x : -1);
+    const P = 8 * H, corner = [[2 * H, [-H, H]], [4 * H, [H, H]], [6 * H, [H, -H]], [8 * H, [-H, -H]]];
+    const seg = tratti.map(l => ({ l, a: pos(l[0]), b: pos(l[l.length - 1]) })).filter(s => s.a >= 0 && s.b >= 0);   // quelle spezzate a metà (dati incompleti) si saltano
+    const used = new Set();
+    for (const s0 of seg) {
+      if (used.has(s0)) continue;
+      const ring = []; let s = s0;
+      for (;;) {
+        used.add(s); ring.push(...s.l);
+        // dalla fine del tratto seguo il bordo in senso orario (acqua a destra) fino al prossimo inizio
+        let best = null, bd = Infinity;
+        for (const q of seg) { if (used.has(q) && q !== s0) continue; const d = (q.a - s.b + P) % P; if (d < bd) { bd = d; best = q; } }
+        const cs = corner.map(([k, p]) => [(k - s.b + P) % P, p]).filter(([d]) => d > 1e-6 && d < bd).sort((a, b) => a[0] - b[0]);
+        for (const [, p] of cs) ring.push(p);
+        if (!best || best === s0) break;
+        s = best;
+      }
+      rings.push(ring);
+    }
+    if (!rings.length) { if (!isole.length) return null; rings.push(box); }
+    return rings.concat(isole);
+  }
+
+  // ---------- da OpenStreetMap alla mappa ----------
+  const LARGHE = { motorway: [16, 1], trunk: [14, 1], primary: [12, 1], secondary: [10, 1], tertiary: [8.5, 1], motorway_link: [7, 1], trunk_link: [7, 1], primary_link: [7, 1], secondary_link: [7, 1], tertiary_link: [6, 1],
+    unclassified: [6.5, 2], residential: [6.5, 2], living_street: [6, 2], pedestrian: [5, 2], road: [6, 2], service: [4, 3], footway: [2.5, 3], path: [2.5, 3], cycleway: [2.5, 3], steps: [2.5, 3], track: [3, 3], bridleway: [2.5, 3] };
+  const VERDE = { leisure: /^(park|garden|golf_course|playground|dog_park|common)$/, landuse: /^(grass|forest|meadow|recreation_ground|village_green|cemetery|orchard|vineyard|allotments|flowerbed|greenfield)$/, natural: /^(wood|scrub|grassland|heath|shrubbery)$/ };
+  const FIUMI = { river: 14, canal: 8, stream: 3 };
+  function query(b) {
+    const q = `(${b.map(v => v.toFixed(6)).join(',')})`, tags = ['["building"]', '["building:part"]', '["leisure"~"^(park|garden|golf_course|playground|dog_park|common)$"]',
+      '["landuse"~"^(grass|forest|meadow|recreation_ground|village_green|cemetery|orchard|vineyard|allotments|flowerbed|greenfield|basin|reservoir)$"]', '["natural"~"^(wood|scrub|grassland|heath|shrubbery|water)$"]', '["waterway"~"^(riverbank|dock)$"]', '["highway"="pedestrian"]'];
+    return `[out:json][timeout:50];(${tags.map(t => `way${t}${q};relation["type"="multipolygon"]${t}${q};`).join('')}way["highway"]${q};way["waterway"~"^(river|canal|stream)$"]${q};way["natural"="coastline"]${q};);out geom;`;
+  }
+  const metri = (s) => { const m = String(s || '').replace(',', '.').match(/^\s*(\d+(?:\.\d+)?)\s*(m|ft|')?/); return m ? +m[1] * (m[2] && m[2] !== 'm' ? 0.3048 : 1) : null; };
+  function altezza(t) {
+    const h = metri(t.height) || metri(t['building:height']);
+    if (h) return h;
+    const l = parseFloat(t['building:levels']);
+    if (isFinite(l) && l > 0) return l * 3.1 + (parseFloat(t['roof:levels']) || 0) * 2;
+    return /^(garage|garages|shed|hut|kiosk|carport|roof|greenhouse)$/.test(t.building) ? 3 : null;
+  }
+  const quadro = (lat, lon, lato) => { const dy = lato / 2 / 111320, dx = dy / Math.cos(lat * RAD); return [lat - dy, lon - dx, lat + dy, lon + dx]; };
+  function converti(els, lat, lon, lato) {
+    const H = lato / 2 * 1.01, tol = lato / 4000, kx = 111320 * Math.cos(lat * RAD), P = (g) => [(g.lon - lon) * kx, (g.lat - lat) * 111320];
+    const r1 = (l) => l.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
+    const linea = (g) => (g || []).filter(Boolean).map(P);
+    const anelli = (e) => {
+      let rs;
+      if (e.type === 'relation') rs = catene((e.members || []).filter(m => m.type === 'way' && m.geometry && m.role !== 'outline').map(m => linea(m.geometry))).filter(c => c.length > 3 && stesso(c[0], c[c.length - 1]));
+      else { const l = linea(e.geometry); if (l.length < 4 || !stesso(l[0], l[l.length - 1])) return null; rs = [l]; }
+      rs = rs.map(r => ritaglia(r.slice(0, -1), H)).filter(Boolean).map(r => r1(semplificaAnello(r, tol))).filter(r => r.length > 2 && Math.abs(areaDi(r)) > 1);
+      return rs.length ? rs : null;
+    };
+    const M = { palazzi: [], verde: [], acqua: [], strade: [] }, coste = [], visti = new Set(), sagome = [], parti = [];
+    for (const e of els) {
+      const t = e.tags || {}, id = e.type + e.id;
+      if (visti.has(id)) continue; visti.add(id);
+      if (t.natural === 'coastline') coste.push(linea(e.geometry));
+      else if (t['building:part'] && t['building:part'] !== 'no' || t.building && t.building !== 'no') {
+        if (t.location === 'underground' || +t.layer < 0 && !t.height) continue;
+        const r = anelli(e); if (r) (t['building:part'] && !t.building ? parti : sagome).push({ h: altezza(t), r });
+      } else if (t.highway) {
+        const c = LARGHE[t.highway];
+        // piazze e aree pedonali: disegnate piene, non come il loro contorno
+        if (/^(pedestrian|footway|living_street|service)$/.test(t.highway) && (t.area === 'yes' || e.type === 'relation') && !(t.tunnel && t.tunnel !== 'no') && t.indoor !== 'yes') { const r = anelli(e); if (r) (M.piazze ||= []).push(r); continue; }
+        if (!c || e.type !== 'way' || (t.tunnel && t.tunnel !== 'no') || t.area === 'yes' || t.indoor === 'yes' || /^(sidewalk|crossing)$/.test(t.footway || '')) continue;
+        for (const l of ritagliaLinea(linea(e.geometry), H)) M.strade.push({ w: c[0], k: c[1], l: r1(semplifica(l, tol)) });
+      } else if (t.natural === 'water' || /^(riverbank|dock)$/.test(t.waterway || '') || /^(basin|reservoir)$/.test(t.landuse || '')) { const r = anelli(e); if (r) M.acqua.push(r); }
+      else if (FIUMI[t.waterway]) {
+        if (t.tunnel && t.tunnel !== 'no') continue;
+        const w = Math.min(60, metri(t.width) || FIUMI[t.waterway]);
+        for (const l of ritagliaLinea(linea(e.geometry), H)) (M.fiumi ||= []).push({ w, l: r1(semplifica(l, tol)) });
+      } else if (Object.keys(VERDE).some(k => VERDE[k].test(t[k] || ''))) { const r = anelli(e); if (r) M.verde.push(r); }
+    }
+    // palazzi disegnati a parti: le parti sostituiscono la sagoma, se la coprono quasi tutta; sennò si tengono tutte e due
+    const bb = (r) => { let a = [Infinity, Infinity, -Infinity, -Infinity]; for (const [x, y] of r[0]) a = [Math.min(a[0], x), Math.min(a[1], y), Math.max(a[2], x), Math.max(a[3], y)]; return a; };
+    const pb = parti.map(q => { const b = bb(q.r); return { b, c: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], a: Math.abs(areaDi(q.r[0])) }; });
+    for (const s of sagome) {
+      const b = bb(s.r); let cov = 0;
+      for (const q of pb) if (q.c[0] > b[0] && q.c[0] < b[2] && q.c[1] > b[1] && q.c[1] < b[3]) cov += q.a;
+      if (cov < 0.7 * Math.abs(areaDi(s.r[0]))) M.palazzi.push(s);
+    }
+    M.palazzi.push(...parti);
+    const sea = mare(coste, H);
+    if (sea) M.acqua.push(sea.map(r => r1(semplificaAnello(r, tol))).filter(r => r.length > 2));
+    return M;
+  }
+
+  // ---------- quote del terreno ----------
+  async function scaricaQuote(lat, lon, lato) {
+    const z = lato > 2000 ? 13 : 14, n = 2 ** z, px = (lo) => (lo + 180) / 360 * n * 256, py = (la) => (1 - Math.asinh(Math.tan(la * RAD)) / Math.PI) / 2 * n * 256;
+    const [s, w, nn, e] = quadro(lat, lon, lato), x0 = px(w), x1 = px(e), y0 = py(nn), y1 = py(s);
+    const tx0 = Math.floor((x0 - 1) / 256), tx1 = Math.floor((x1 + 1) / 256), ty0 = Math.floor((y0 - 1) / 256), ty1 = Math.floor((y1 + 1) / 256), tiles = new Map(), jobs = [];
+    for (let i = tx0; i <= tx1; i++) for (let j = ty0; j <= ty1; j++) jobs.push((async () => {
+      const b = await chiedi(`${TERRAIN}/${z}/${((i % n) + n) % n}/${j}.png`, { blob: true }, 25);
+      const im = await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+      const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+      const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0);
+      tiles.set(i + ',' + j, cx.getImageData(0, 0, 256, 256).data);
+    })());
+    await Promise.all(jobs);
+    const at = (x, y) => { const d = tiles.get(Math.floor(x / 256) + ',' + Math.floor(y / 256)), k = ((((y % 256) + 256) % 256) * 256 + (((x % 256) + 256) % 256)) * 4; return d[k] * 256 + d[k + 1] + d[k + 2] / 256 - 32768; };
+    const out = [];
+    for (let j = 0; j < NQ; j++) for (let i = 0; i < NQ; i++) {
+      const x = x0 + (x1 - x0) * i / (NQ - 1) - 0.5, y = y1 + (y0 - y1) * j / (NQ - 1) - 0.5, fx = Math.floor(x), fy = Math.floor(y), u = x - fx, v = y - fy;
+      out.push((at(fx, fy) * (1 - u) + at(fx + 1, fy) * u) * (1 - v) + (at(fx, fy + 1) * (1 - u) + at(fx + 1, fy + 1) * u) * v);
+    }
+    return { n: NQ, z: liscia(out, NQ).map(v => Math.round(Math.max(-5, v) * 10) / 10) };
+  }
+  // due passate di media 3 × 3: toglie i gradini dei dati
+  function liscia(z, n) {
+    for (let p = 0; p < 2; p++) z = z.map((_, k) => { const i = k % n, j = (k - i) / n; let s = 0, c = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = i + a, y = j + b; if (x >= 0 && y >= 0 && x < n && y < n) { s += z[y * n + x]; c++; } } return s / c; });
+    return z;
+  }
+
+  // ---------- mappe salvate nel browser ----------
+  const MEM = new Map();
+  const db = () => new Promise((ok, no) => { const r = indexedDB.open('splab-mappe', 1); r.onupgradeneeded = () => r.result.createObjectStore('mappe', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const fai = async (modo, f) => { const d = await db(); try { return await new Promise((ok, no) => { const t = d.transaction('mappe', modo), r = f(t.objectStore('mappe')); t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error); }); } finally { d.close(); } };
+  async function salva(m) {
+    MEM.set(m.id, m);
+    try { await fai('readwrite', s => s.put(m)); return true; } catch (e) { console.warn('mappa non salvata', e); return false; }
+  }
+  async function carica(id) {
+    if (MEM.has(id)) return MEM.get(id);
+    try { const m = await fai('readonly', s => s.get(id)); if (m) MEM.set(id, m); return m || null; } catch (e) { return null; }
+  }
+
+  // scarica un'area; dice(testo) aggiorna la barra di stato. Restituisce { rif, avvisi }
+  async function scarica(luogo, lato, dice) {
+    const lat = +(+luogo.lat).toFixed(6), lon = +(+luogo.lon).toFixed(6), body = 'data=' + encodeURIComponent(query(quadro(lat, lon, lato * 1.02)));
+    let els = null; const avvisi = [];
+    dice('Scarico la mappa…');
+    // [server, secondi di attesa prima]: se sono tutti pieni si riprova con attese crescenti, come chiedono i server
+    const giro = [[0, 0], [1, 0], [2, 0], [3, 0], [0, 5], [1, 0], [0, 15], [1, 0]];
+    for (let i = 0; i < giro.length && !els; i++) {
+      const [k, sec] = giro[i];
+      if (i) { dice(`Il server della mappa è occupato: riprovo (${i + 1} di ${giro.length})…`); if (sec) await new Promise(r => setTimeout(r, sec * 1000)); }
+      try {
+        const r = await chiedi(OVERPASS[k], { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 60);
+        if (r.remark && /error/i.test(r.remark)) throw new Error(r.remark);
+        els = r.elements;
+      } catch (e) { console.warn(OVERPASS[k], e); }
+    }
+    if (!els) throw new Error('i server della mappa non rispondono o sono occupati: controlla la connessione e riprova tra un minuto');
+    if (!els.length) throw new Error('in questo punto la mappa è vuota: controlla le coordinate');
+    dice('Preparo la mappa…');
+    const m = converti(els, lat, lon, lato);
+    dice('Scarico le quote del terreno…');
+    try { m.quote = await scaricaQuote(lat, lon, lato); } catch (e) { console.warn(e); avvisi.push('quote del terreno non disponibili'); }
+    Object.assign(m, { v: 1, id: `${lat}_${lon}_${lato}_${Date.now().toString(36)}`, nome: luogo.nome || '', lat, lon, lato, data: new Date().toISOString().slice(0, 10) });
+    if (!(await salva(m))) avvisi.push('il browser non la salva: resta fino a quando chiudi la pagina');
+    return { rif: { id: m.id, nome: m.nome, lat, lon, lato, data: m.data }, avvisi };
+  }
+
+  // ---------- città inventata, per l'anteprima senza rete ----------
+  function esempio() {
+    if (MEM.has('esempio')) return MEM.get('esempio');
+    const M = { v: 1, id: 'esempio', nome: 'Città d\'esempio', lat: 41.9, lon: 12.5, lato: 800, palazzi: [], verde: [], acqua: [], strade: [] };
+    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const fiume = (x) => -150 + 70 * Math.sin(x / 170) + x * 0.12, su = [], giu = [];
+    for (let x = -410; x <= 410; x += 20) { su.push([x, fiume(x) + 26]); giu.unshift([x, fiume(x) - 26]); }
+    M.acqua.push([[...giu.reverse(), ...su.reverse()]]);
+    const xs = [-400, -285, -180, -70, 45, 160, 275, 400], ys = [-400, -300, -210, -20, 75, 165, 260, 400];
+    xs.slice(1, -1).forEach((x, i) => M.strade.push({ w: i === 2 ? 14 : 7, k: i === 2 || i % 2 ? 1 : 2, l: [[x, -405], [x + 12, 405]] }));
+    ys.slice(1, -1).forEach((y, i) => M.strade.push({ w: i === 3 ? 13 : 7, k: 1, l: [[-405, y], [405, y + 10]] }));
+    M.strade.push({ w: 10, k: 1, l: [[-405, 330], [-70, 75], [160, -20], [405, -120]] });
+    M.verde.push([[[62, 92], [150, 92], [154, 160], [66, 158]]], [[[-270, 180], [-190, 178], [-186, 250], [-268, 252]]], [[[290, -395], [395, -395], [395, -310], [290, -310]]]);
+    for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < ys.length; j++) {
+      const x0 = xs[i] + 16, x1 = xs[i + 1] - 8, y0 = ys[j] + 16, y1 = ys[j + 1] - 8, nx = 3, ny = Math.max(2, Math.round((y1 - y0) / 34));
+      const mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      if (M.verde.some(([r]) => mx > r[0][0] - 20 && mx < r[1][0] + 20 && my > r[0][1] - 20 && my < r[2][1] + 20)) continue;
+      for (let a = 0; a < nx; a++) for (let b = 0; b < ny; b++) {
+        if (rnd() < 0.12) continue;
+        const w = (x1 - x0) / nx, d = (y1 - y0) / ny, ax = x0 + a * w, ay = y0 + b * d, bx = ax + w * (0.72 + 0.2 * rnd()), by = ay + d * (0.7 + 0.22 * rnd());
+        if ([[ax, ay], [bx, ay], [ax, by], [bx, by]].some(([x, y]) => Math.abs(y - fiume(x)) < 36)) continue;
+        M.palazzi.push({ h: 9 + 34 * rnd() ** 2 * (1 - Math.hypot(mx, my) / 700), r: [[[ax, ay], [bx, ay], [bx, by], [ax, by]]] });
+      }
+    }
+    const z = []; for (let j = 0; j < 33; j++) for (let i = 0; i < 33; i++) { const x = (i / 32 - 0.5) * 800, y = (j / 32 - 0.5) * 800; z.push(20 + 45 * Math.exp(-((x + 200) ** 2 + (y - 220) ** 2) / 50000) + 25 * Math.exp(-((x - 280) ** 2 + (y - 150) ** 2) / 40000)); }
+    M.quote = { n: 33, z };
+    MEM.set('esempio', M); return M;
+  }
+
+  const api = { coordinate, cerca, scarica, carica, salva, esempio, get: (id) => MEM.get(id), converti, query, quadro, mare, areaDi, util: { ritaglia, ritagliaLinea, semplifica, semplificaAnello, areaDi, r1: (l) => l.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]) } };
+  root.SPMAPPA = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+// Dati IGM per il Quadro mappa: legge il file provinciale del DBSN (Database di Sintesi Nazionale, licenza ODbL) scaricato dall'utente,
+// senza passare dalla rete. È uno zip con dentro un File Geodatabase di Esri: qui c'è un lettore minimo, solo per quello che serve.
+(function (root) {
+  const RAD = Math.PI / 180, td = new TextDecoder(), t16 = new TextDecoder('utf-16le');
+  // data dell'ultima versione per provincia: per le altre vale DATA
+  const DATA = '2025-07-28', DATE = { FR: '2025-09-02', LT: '2025-09-02', RI: '2025-09-02', RM: '2025-09-02', VT: '2025-09-02' };
+  const PROVINCE = 'AG AL AN AO AP AQ AR AT AV BA BG BI BL BN BO BR BS BT BZ CA CB CE CH CL CN CO CR CS CT CZ EN FC FE FG FI FM FR GE GO GR IM IS KR LC LE LI LO LT LU MB MC ME MI MN MO MR MS MT NA NO NU OR PA PC PD PE PG PI PN PO PR PT PU PV PZ RA RC RE RG RI RM RN RO SA SI SO SP SR SS SU SV TA TE TN TO TP TR TS TV UD VA VB VC VE VI VR VT VV'.split(' ');
+  const indirizzo = (sigla) => `https://igmi.esercito.difesa.it/porta-magna/data/dbsn/${sigla}_dbsn_${DATE[sigla] || DATA}.zip`;
+
+  // ---------- zip: si leggono solo le parti che servono ----------
+  async function apriZip(file) {
+    const buf = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
+    const n = file.size, coda = await buf(Math.max(0, n - 66000), n), dv = new DataView(coda.buffer);
+    let e = coda.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('il file non è uno zip');
+    const cd = await buf(dv.getUint32(e + 16, true), dv.getUint32(e + 16, true) + dv.getUint32(e + 12, true)), d = new DataView(cd.buffer), voci = new Map();
+    for (let p = 0; p + 46 <= cd.length && d.getUint32(p, true) === 0x02014b50;) {
+      const ln = d.getUint16(p + 28, true), nome = td.decode(cd.subarray(p + 46, p + 46 + ln));
+      voci.set(nome.split('/').pop().toLowerCase(), { m: d.getUint16(p + 10, true), c: d.getUint32(p + 20, true), u: d.getUint32(p + 24, true), o: d.getUint32(p + 42, true) });
+      p += 46 + ln + d.getUint16(p + 30, true) + d.getUint16(p + 32, true);
+    }
+    return {
+      ha: (nome) => voci.has(nome),
+      async leggi(nome) {
+        const v = voci.get(nome); if (!v) return null;
+        const h = new DataView((await buf(v.o, v.o + 30)).buffer), a = v.o + 30 + h.getUint16(26, true) + h.getUint16(28, true), q = await buf(a, a + v.c);
+        if (v.m === 0) return q;
+        if (v.m !== 8) throw new Error('compressione dello zip non prevista');
+        if (typeof DecompressionStream === 'undefined') throw new Error('questo browser è troppo vecchio per aprire lo zip: aggiornalo');
+        return new Uint8Array(await new Response(new Blob([q]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      },
+    };
+  }
+
+  // ---------- tabelle del geodatabase ----------
+  const tab = (n) => 'a' + n.toString(16).padStart(8, '0');
+  // chiama riga(campi, geometria) per ogni riga; campi solo quelli in vuole; geometria = funzione che la decodifica se tocca il riquadro box
+  async function tabella(zip, n, vuole, riga) {
+    const T = await zip.leggi(tab(n) + '.gdbtable'), X = await zip.leggi(tab(n) + '.gdbtablx');
+    if (!T || !X) throw new Error('nel file manca una tabella');
+    const dv = new DataView(T.buffer, T.byteOffset, T.byteLength), dx = new DataView(X.buffer, X.byteOffset, X.byteLength);
+    let p = Number(dv.getBigUint64(32, true)); p += 4;
+    if (dv.getInt32(p, true) !== 4 && dv.getInt32(p, true) !== 6) throw new Error('versione del geodatabase non prevista');
+    p += 4; const flag = dv.getUint32(p, true); p += 4; const nf = dv.getInt16(p, true); p += 2;
+    const hasZ = flag >>> 31, hasM = (flag >>> 30) & 1, utf8 = (flag >>> 8) & 1, F = [];
+    const vu = () => { let v = 0, s = 1, b; do { b = T[p++]; v += (b & 127) * s; s *= 128; } while (b & 128); return v; };
+    const f64 = () => { const v = dv.getFloat64(p, true); p += 8; return v; };
+    let G = null;
+    for (let i = 0; i < nf; i++) {
+      const c = {}; let l = T[p++]; c.nome = t16.decode(T.subarray(p, p + 2 * l)).toLowerCase(); p += 2 * l; l = T[p++]; p += 2 * l; c.t = T[p++];
+      if (c.t === 6) { p += 2; c.oid = true; }
+      else if (c.t === 7) {
+        p++; c.nul = T[p++] & 1; l = dv.getInt16(p, true); p += 2; G = { wkt: t16.decode(T.subarray(p, p + l)) }; p += l;
+        const m = T[p++], M = m & 2, Z = m & 4;
+        G.x0 = f64(); G.y0 = f64(); G.s = f64(); if (M) p += 16; if (Z) p += 16; p += 8; if (M) p += 8; if (Z) p += 8; p += 32;
+        if (hasZ) p += 16; if (hasM) p += 16;
+        p++; l = dv.getInt32(p, true); p += 4 + 8 * l;
+      } else if (c.t === 4) { p += 4; const fl = T[p++]; c.nul = fl & 1; l = vu(); if (fl & 4) p += l; }
+      else if (c.t === 8 || c.t === 10 || c.t === 11 || c.t === 12) { p++; c.nul = T[p++] & 1; }
+      else if (c.t <= 5 || c.t >= 13) { p++; const fl = T[p++]; c.nul = fl & 1; l = T[p++]; if (fl & 4) p += l; }
+      else throw new Error('campo del geodatabase non previsto');
+      F.push(c);
+    }
+    const FIX = { 0: 2, 1: 4, 2: 4, 3: 8, 5: 8, 10: 16, 11: 16, 13: 8, 14: 8, 15: 8, 16: 10 }, nn = F.filter(c => c.nul).length;
+    const blocchi = dx.getInt32(4, true), so = dx.getInt32(12, true), righe = Math.min(blocchi * 1024, Math.floor((X.length - 16) / so));
+    const vi = () => { let b = T[p++], neg = b & 64, v = b & 63, s = 64; while (b & 128) { b = T[p++]; v += (b & 127) * s; s *= 128; } return neg ? -v : v; };
+    for (let r = 0; r < righe; r++) {
+      let o = 0; for (let k = so - 1; k >= 0; k--) o = o * 256 + X[16 + r * so + k];
+      if (!o) continue;
+      p = o + 4; const nb = p; p += Math.ceil(nn / 8);
+      const v = {}; let ig = 0, gp = -1;
+      for (const c of F) {
+        if (c.oid) continue;
+        if (c.nul) { const nullo = T[nb + (ig >> 3)] >> (ig & 7) & 1; ig++; if (nullo) continue; }
+        if (c.t === 7) { const l = vu(); gp = p; p += l; }
+        else if (c.t === 4 || c.t === 12) { const l = vu(); if (vuole.includes(c.nome)) v[c.nome] = utf8 || c.t === 12 ? td.decode(T.subarray(p, p + l)) : t16.decode(T.subarray(p, p + l)); p += l; }
+        else if (c.t === 8) { const l = vu(); p += l; }
+        else { if (vuole.includes(c.nome)) v[c.nome] = c.t === 3 ? dv.getFloat64(p, true) : c.t === 2 ? dv.getFloat32(p, true) : c.t === 1 ? dv.getInt32(p, true) : c.t === 0 ? dv.getInt16(p, true) : null; p += FIX[c.t]; }
+      }
+      // linee e poligoni: lista di parti; le curve (rare) si leggono come segmenti
+      const geo = (box) => {
+        if (gp < 0) return null; p = gp;
+        const ty = vu(), np = vu(); if (!np) return null;
+        const np2 = vu(); if (ty >= 0x20000000 && Math.floor(ty / 0x20000000) % 2) vu();
+        const bx = vu() / G.s + G.x0, by = vu() / G.s + G.y0, bX = bx + vu() / G.s, bY = by + vu() / G.s;
+        if (box && (bx > box[2] || bX < box[0] || by > box[3] || bY < box[1])) return null;
+        const q = []; let tot = 0; for (let i = 0; i < np2 - 1; i++) { const l = vu(); q.push(l); tot += l; } q.push(np - tot);
+        let x = 0, y = 0;
+        return q.map(l => { const a = new Array(l); for (let i = 0; i < l; i++) { x += vi(); y += vi(); a[i] = [x / G.s + G.x0, y / G.s + G.y0]; } return a; });
+      };
+      riga(v, geo);
+    }
+    return G;
+  }
+  async function catalogo(file) {
+    const zip = await apriZip(file); if (!zip.ha('a00000001.gdbtable')) throw new Error('questo zip non contiene i dati IGM: serve il file SIGLA_dbsn_data.zip così com\'è');
+    const nomi = new Map(), T = await zip.leggi('a00000001.gdbtablx');
+    // il numero della tabella è quello della riga: si ricava dall'indice, saltando le righe cancellate
+    const so = new DataView(T.buffer, T.byteOffset).getInt32(12, true), vive = [];
+    for (let r = 0; 16 + (r + 1) * so <= T.length && r < new DataView(T.buffer, T.byteOffset).getInt32(4, true) * 1024; r++) { let o = 0; for (let k = 0; k < so; k++) o |= T[16 + r * so + k]; if (o) vive.push(r + 1); }
+    let i = 0; await tabella(zip, 1, ['name'], (v) => { nomi.set(String(v.name || '').toLowerCase(), vive[i++]); });
+    return { zip, nomi };
+  }
+
+  // ---------- proiezione: Mercatore trasversa coi parametri scritti nel file, o gradi ----------
+  function proiezione(wkt) {
+    if (!/PROJCS/i.test(wkt)) return (lat, lon) => [lon, lat];
+    if (!/Transverse_Mercator|Gauss/i.test(wkt)) throw new Error('proiezione del file non prevista');
+    const P = (n, d) => { const m = wkt.match(new RegExp(`PARAMETER\\["${n}",\\s*([-\\d.eE+]+)`, 'i')); return m ? +m[1] : d; };
+    const m = wkt.match(/SPHEROID\["[^"]*",\s*([\d.]+),\s*([\d.]+)/i), a = m ? +m[1] : 6378137, f = 1 / (m ? +m[2] : 298.257222101), e2 = f * (2 - f), ep = e2 / (1 - e2);
+    const k0 = P('Scale_Factor', 1), l0 = P('Central_Meridian', 0), FE = P('False_Easting', 0), FN = P('False_Northing', 0), f0 = P('Latitude_Of_Origin', 0);
+    const arco = (q) => a * ((1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256) * q - (3 * e2 / 8 + 3 * e2 ** 2 / 32 + 45 * e2 ** 3 / 1024) * Math.sin(2 * q) + (15 * e2 ** 2 / 256 + 45 * e2 ** 3 / 1024) * Math.sin(4 * q) - 35 * e2 ** 3 / 3072 * Math.sin(6 * q));
+    return (lat, lon) => {
+      const q = lat * RAD, s = Math.sin(q), c = Math.cos(q), N = a / Math.sqrt(1 - e2 * s * s), T = (s / c) ** 2, C = ep * c * c, A = (lon - l0) * RAD * c;
+      return [FE + k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep) * A ** 5 / 120),
+        FN + k0 * (arco(q) - arco(f0 * RAD) + N * s / c * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep) * A ** 6 / 720))];
+    };
+  }
+
+  // ---------- estrazione dell'area di una mappa già scaricata ----------
+  const STR = { '01': [16, 1], '02': [14, 1], '03': [11, 1], '04': [10, 1], '05': [6.5, 2], '06': [5, 2] };
+  async function estrai(file, M, dice) {
+    const U = root.SPMAPPA.util, { zip, nomi } = await catalogo(file), H = M.lato / 2 * 1.01, tol = M.lato / 4000;
+    const out = { palazzi: [], verde: [], acqua: [], strade: [], file: file.name || '', t: Date.now() };
+    const pausa = () => new Promise(r => setTimeout(r, 0));
+    let conv = null, box = null, toccate = 0;
+    const prepara = (wkt) => {
+      // da coordinate del file a metri dal centro: sull'area basta una trasformazione lineare
+      const p = proiezione(wkt), dy = 1000 / 111320, dx = dy / Math.cos(M.lat * RAD), o = p(M.lat, M.lon), ex = p(M.lat, M.lon + dx), wx = p(M.lat, M.lon - dx), ny = p(M.lat + dy, M.lon), sy = p(M.lat - dy, M.lon);
+      const a = (ex[0] - wx[0]) / 2000, c = (ex[1] - wx[1]) / 2000, b = (ny[0] - sy[0]) / 2000, d = (ny[1] - sy[1]) / 2000, det = a * d - b * c;
+      conv = ([x, y]) => { const u = x - o[0], v = y - o[1]; return [(d * u - b * v) / det, (a * v - c * u) / det]; };
+      const an = [[-H, -H], [H, -H], [H, H], [-H, H]].map(([x, y]) => [o[0] + a * x + b * y, o[1] + c * x + d * y]);
+      box = [Math.min(...an.map(q => q[0])), Math.min(...an.map(q => q[1])), Math.max(...an.map(q => q[0])), Math.max(...an.map(q => q[1]))];
+    };
+    const leggi = async (nome, campi, f) => {
+      if (!nomi.has(nome)) return; dice(`Leggo i dati IGM: ${nome}…`); await pausa();
+      const n = nomi.get(nome);
+      if (!conv) { let w = ''; const G = await tabella(zip, n, [], () => {}); w = G && G.wkt || ''; prepara(w); }
+      await tabella(zip, n, campi, (v, geo) => { const g = geo(box); if (g) { toccate++; f(v, g); } });
+    };
+    const anelli = (g) => { const r = g.map(l => U.ritaglia(l.slice(0, -1).map(conv), H)).filter(Boolean).map(l => U.r1(U.semplificaAnello(l, tol))).filter(l => l.length > 2 && Math.abs(U.areaDi(l)) > 1); return r.length ? r : null; };
+    const area = (dove) => (v, g) => { const r = anelli(g); if (r) dove.push(r); };
+    const linee = (g, w, k) => { for (const l of g) for (const q of U.ritagliaLinea(l.map(conv), H)) out.strade.push({ w, k, l: U.r1(U.semplifica(q, tol)) }); };
+    await leggi('ar_vrd', [], area(out.verde));
+    await leggi('tr_str', ['tr_str_cf', 'tr_str_ty', 'tr_str_liv'], (v, g) => {
+      if (v.tr_str_liv === '01') return;   // sotto terra
+      const [w, k] = v.tr_str_ty === '02' ? [2.5, 3] : v.tr_str_ty === '04' ? [7, 1] : STR[v.tr_str_cf] || [6, 2]; linee(g, w, k);
+    });
+    await leggi('el_vms', ['el_vms_ty', 'el_vms_liv'], (v, g) => { if (v.el_vms_liv !== '01') linee(g, v.el_vms_ty === '05' || v.el_vms_ty === '07' ? 2.5 : 3.5, 3); });
+    for (const n of ['bosco', 'cl_agr']) await leggi(n, [], area(out.verde));
+    await leggi('ps_inc', ['ps_inc_ty'], (v, g) => { if (/^0[14]/.test(v.ps_inc_ty || '04')) area(out.verde)(v, g); });
+    for (const n of ['invaso', 'ab_cda', 'sp_acq', 'ar_mar']) await leggi(n, [], area(out.acqua));
+    const alt = (x) => (isFinite(x) && x > 1.5 ? x : null);
+    await leggi('edifc', ['edifc_at', 'edifc_sot'], (v, g) => { if (v.edifc_sot === '02') return; const r = anelli(g); if (r) out.palazzi.push({ h: alt(v.edifc_at), r }); });
+    await leggi('edi_min', ['edi_min_at'], (v, g) => { const r = anelli(g); if (r) out.palazzi.push({ h: alt(v.edi_min_at) || 3, r }); });
+    if (!out.palazzi.length && !out.strade.length) throw new Error('in quest\'area il file non ha dati: forse è di un\'altra provincia');
+    return out;
+  }
+
+  // ---------- le due fonti insieme ----------
+  // si parte da OpenStreetMap e si aggiunge quello che manca: tutto il verde, i palazzi e i tratti di strada che non ci sono
+  function unisci(M, I) {
+    const dentro = (r, x, y) => { let c = false; for (const q of r) for (let i = 0, j = q.length - 1; i < q.length; j = i++) { const [a, b] = q[i], [d, e] = q[j]; if ((b > y) !== (e > y) && x < (d - a) * (y - b) / (e - b) + a) c = !c; } return c; };
+    const G = 25, griglia = new Map(), k = (x, y) => Math.floor(x / G) + ',' + Math.floor(y / G), metti = (kk, v) => { const l = griglia.get(kk); if (l) l.push(v); else griglia.set(kk, [v]); };
+    const bb = (r) => { const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const [x, y] of r[0]) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); } return b; };
+    for (const p of M.palazzi) { const b = bb(p.r); for (let i = Math.floor(b[0] / G); i <= Math.floor(b[2] / G); i++) for (let j = Math.floor(b[1] / G); j <= Math.floor(b[3] / G); j++) metti(i + ',' + j, p); }
+    // un palazzo IGM si aggiunge se quasi nessuno dei suoi punti di prova cade in un palazzo di OSM
+    const palazzi = M.palazzi.concat(I.palazzi.filter(p => {
+      const b = bb(p.r); let n = 0, si = 0;
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) { const x = b[0] + (b[2] - b[0]) * (i + 0.5) / 6, y = b[1] + (b[3] - b[1]) * (j + 0.5) / 6; if (!dentro(p.r, x, y)) continue; n++; if ((griglia.get(k(x, y)) || []).some(q => dentro(q.r, x, y))) si++; }
+      return n > 0 && si / n < 0.2;
+    }));
+    // strade: punti ogni 4 m; resta ciò che dista più di 10 m da una strada di OSM, con un po' di coda per agganciarsi
+    const passo = (l, s) => { const o = [l[0]]; for (let i = 1; i < l.length; i++) { const [a, b] = l[i - 1], [c, d] = l[i], n = Math.max(1, Math.ceil(Math.hypot(c - a, d - b) / s)); for (let t = 1; t <= n; t++) o.push([a + (c - a) * t / n, b + (d - b) * t / n]); } return o; };
+    const sg = new Map(), R = 10;
+    for (const s of M.strade) for (const p of passo(s.l, 4)) { const kk = Math.floor(p[0] / R) + ',' + Math.floor(p[1] / R), l = sg.get(kk); if (l) l.push(p); else sg.set(kk, [p]); }
+    const vicina = ([x, y]) => { const i = Math.floor(x / R), j = Math.floor(y / R); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const q of sg.get((i + a) + ',' + (j + b)) || []) if ((q[0] - x) ** 2 + (q[1] - y) ** 2 < R * R) return true; return false; };
+    const strade = M.strade.slice(), U = root.SPMAPPA.util;
+    for (const s of I.strade) {
+      const l = passo(s.l, 4), v = l.map(vicina);
+      for (let i = 0; i < l.length; i++) {
+        if (v[i]) continue; let j = i; while (j + 1 < l.length && !v[j + 1]) j++;
+        if ((j - i) * 4 >= 12) strade.push({ w: s.w, k: s.k, l: U.r1(U.semplifica(l.slice(Math.max(0, i - 3), j + 4), 0.3)) });
+        i = j;
+      }
+    }
+    return { palazzi, strade, verde: M.verde.concat(I.verde), acqua: M.acqua.concat(I.acqua) };
+  }
+  // la mappa vista con la fonte scelta: 'osm', 'igm' o 'insieme'
+  const viste = new WeakMap();
+  function vista(M, fonte) {
+    if (!M.igm || fonte === 'osm') return M;
+    let v = viste.get(M.igm); if (!v) viste.set(M.igm, v = {});
+    return v[fonte] ||= Object.assign({}, M, fonte === 'igm' ? { palazzi: M.igm.palazzi, strade: M.igm.strade, verde: M.igm.verde, acqua: M.igm.acqua.length ? M.igm.acqua : M.acqua, piazze: [] } : unisci(M, M.igm), { id: `${M.id}|${fonte}|${M.igm.t || 0}` });
+  }
+  // quanto c'è in una mappa, per confrontare le fonti
+  function conta(M) {
+    const U = root.SPMAPPA.util, H = M.lato / 2; let m = 0, a = 0;
+    for (const s of M.strade) for (let i = 1; i < s.l.length; i++) m += Math.hypot(s.l[i][0] - s.l[i - 1][0], s.l[i][1] - s.l[i - 1][1]);
+    // verde: a punti, perché le aree si sovrappongono
+    const N = 100, g = new Uint8Array(N * N);
+    for (const r of M.verde) {
+      const righe = Array.from({ length: N }, () => []);
+      for (const q of r) for (let i = 0, j = q.length - 1; i < q.length; j = i++) {
+        const [x0, y0] = q[j], [x1, y1] = q[i], lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+        for (let k = Math.max(0, Math.ceil((lo / H + 1) * N / 2 - 0.5)); k < N; k++) { const y = ((k + 0.5) * 2 / N - 1) * H; if (y >= hi) break; if (y >= lo && y1 !== y0) righe[k].push(x0 + (y - y0) / (y1 - y0) * (x1 - x0)); }
+      }
+      righe.forEach((xs, k) => { xs.sort((p, q) => p - q); for (let i = 0; i + 1 < xs.length; i += 2) for (let c = Math.max(0, Math.ceil((xs[i] / H + 1) * N / 2 - 0.5)); c < N && ((c + 0.5) * 2 / N - 1) * H < xs[i + 1]; c++) g[k * N + c] = 1; });
+    }
+    for (const x of g) a += x;
+    return { strade: m / 1000, verde: a * (M.lato / N) ** 2 / 1e4, palazzi: M.palazzi.length };
+  }
+  root.SPIGM = { PROVINCE, estrai, vista, conta, indirizzo, _tabella: tabella, _catalogo: catalogo, _proiezione: proiezione };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+// Quadro mappa: un pezzo di città da appendere, dai dati di OpenStreetMap (src/mappa-dati.js).
+// Si aggancia al motore di geom.js tramite SPRECOLO_EXT. Coordinate in mm: x = destra (est), y = in alto (nord), z = verso chi guarda.
+// Due modi:
+// - strati da incollare: un foglio per colore. I palazzi stanno tutti sulla lastra di fondo e passano dai fori dei fogli sopra
+//   (acqua, verde, terreno, strade), che così si allineano da soli. Ogni foglio è aperto dove si deve vedere quello sotto;
+// - multicolore: un oggetto solo con quattro filamenti, anche con il rilievo del terreno.
+(function (root) {
+  (root.SPRECOLO_EXT = root.SPRECOLO_EXT || []).push(function mappaExt(H) {
+    const { Manifold, Mesh, CrossSection, reg, union, sub, box, fmt } = H;
+    const S = root.SPMAPPA;
+
+    // ---------- strumenti 2D ----------
+    const cs = (polys, rule = 'NonZero') => (polys && polys.length ? reg(CrossSection.ofPolygons(polys, rule)) : null);
+    const vuoto = (c) => !c || c.isEmpty() || c.area() < 0.05;
+    const U = (...l) => { l = l.flat().filter(c => c && !c.isEmpty()); return !l.length ? null : l.length === 1 ? l[0] : reg(CrossSection.union(l)); };
+    const D = (a, b) => (!a || !b ? a : reg(a.subtract(b)));
+    const I = (a, b) => (!a || !b ? null : reg(a.intersect(b)));
+    const OFF = (c, d, j = 'Miter') => (!c || !d ? c : reg(c.offset(d, j, 2, 24)));
+    const pulisci = (c) => (c ? reg(c.simplify(0.02)) : c);
+    const apri = (c, r) => (vuoto(c) ? null : pulisci(I(OFF(OFF(c, -r), r * 1.02), c)));      // toglie quello che è più stretto di 2r
+    const chiudi = (c, r) => (vuoto(c) ? null : OFF(OFF(c, r), -r));                          // unisce quello che dista meno di 2r
+    const cerchio = (x, y, r, n = 48) => reg(reg(CrossSection.circle(r, n)).translate([x, y]));
+    const RECT = (x0, y0, x1, y1) => cs([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]);
+    const EXT = (c, z0, z1) => (vuoto(c) || z1 - z0 < 1e-6 ? null : reg(reg(c.extrude(z1 - z0)).translate([0, 0, z0])));
+    const bnd = (c) => { const b = c.bounds(); return { x0: b.min[0], y0: b.min[1], x1: b.max[0], y1: b.max[1], w: b.max[0] - b.min[0], h: b.max[1] - b.min[1] }; };
+    const SU = (l) => { l = l.filter(Boolean); return l.length ? union(l) : null; };
+    // scritta traforata (centrata in y = 0, alta h): un ponticello per ogni occhiello, verso l'esterno, così anche l'8 resta leggibile
+    function ponti(c, h) {
+      const br = [];
+      for (const q of c.toPolygons()) {
+        if (S.areaDi(q) >= 0) continue;
+        const b = bnd(cs([q.slice().reverse()])), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, w = Math.max(0.8, h * 0.09) / 2;
+        br.push(cy >= -0.02 * h ? RECT(cx - w, cy, cx + w, b.y1 + 0.4 * h) : RECT(cx - w, b.y0 - 0.4 * h, cx + w, cy));
+      }
+      return br.length ? D(c, U(br)) : c;
+    }
+    // pezzi staccati: si buttano i più piccoli di amin, il più grande resta sempre
+    function pezzi(c, amin) {
+      if (vuoto(c)) return { c: null, n: 0 };
+      const l = c.decompose().map(reg).map(q => ({ q, a: q.area() })).sort((a, b) => b.a - a.a), ok = l.filter((x, i) => i === 0 || x.a >= amin);
+      return { c: ok.length === l.length ? c : ok.length === 1 ? ok[0].q : reg(CrossSection.compose(ok.map(x => x.q))), n: ok.length };
+    }
+
+    // ---------- dalla mappa alle aree in mm ----------
+    // anelli (pieni e vuoti alternati) di una lista di elementi
+    function aree(list, T, win) {
+      const semplici = [], altre = [];
+      for (const r of list) {
+        const q = r.map(a => a.map(T));
+        if (!q[0].some(([x, y]) => x > win.x0 - 60 && x < win.x1 + 60 && y > win.y0 - 60 && y < win.y1 + 60) && S.areaDi(q[0]) ** 2 < 1e4) continue;   // piccole e lontane
+        if (q.length === 1) semplici.push(S.areaDi(q[0]) < 0 ? q[0].reverse() : q[0]); else altre.push(cs(q, 'EvenOdd'));
+      }
+      return U(cs(semplici), ...altre);
+    }
+    // spezzate con la loro larghezza: un rettangolo per tratto e un tondo per vertice, uniti in un colpo solo
+    function tratti(list, T, largo) {
+      const polys = [];
+      for (const s of list) {
+        const r = largo(s) / 2, l = s.l.map(T), n = r > 2 ? 24 : 12;
+        l.forEach(([x, y], i) => {
+          polys.push(Array.from({ length: n }, (_, k) => [x + r * Math.cos(2 * Math.PI * k / n), y + r * Math.sin(2 * Math.PI * k / n)]));
+          if (!i) return;
+          const [a, b] = l[i - 1], dx = x - a, dy = y - b, d = Math.hypot(dx, dy); if (d < 1e-6) return;
+          const u = -dy / d * r, v = dx / d * r;
+          polys.push([[a - u, b - v], [x - u, y - v], [x + u, y + v], [a + u, b + v]]);
+        });
+      }
+      return cs(polys);
+    }
+
+    // aree già pulite dell'ultimo quadro: cambiare uno spessore o un colore non le rifà
+    let memo = { key: '', v: null };
+    const salvaCS = (c) => (c ? c.toPolygons() : null), apriCS = (q) => (q && q.length ? cs(q) : null);
+    function prepara(M, p, g) {
+      const key = JSON.stringify([M.id, g, p.strade, p.larghMin, p.verde, p.acqua, p.palazzi, p.hStd, p.exagP]);
+      if (memo.key !== key) memo = { key, v: calcola(M, p, g) };
+      const v = memo.v;
+      return { R: apriCS(v.R), W: apriCS(v.W), V: apriCS(v.V), C: apriCS(v.C), CF: apriCS(v.CF), liv: v.liv.map(l => ({ h: l.h, c: apriCS(l.c) })), nP: v.nP, senza: v.senza };
+    }
+    function calcola(M, p, g) {
+      const { s, xc, yc, c, livelli } = g, A = sagoma(g), win = bnd(A), T = ([x, y]) => [x * s + xc, y * s + yc];
+      const dentro = OFF(A, -g.bordo), mappa0 = g.hb ? D(dentro, RECT(win.x0 - 1, win.y0 - 1, win.x1 + 1, win.y0 + g.hb)) : dentro, mappa = D(mappa0, bollo(g));
+      // strade, col bordo tutto intorno (e la fascia della targhetta) che le tiene unite
+      const kMax = { nessuna: 0, principali: 1, vie: 2, tutte: 3 }[p.strade] ?? 2, wm = +p.larghMin, cornice = D(A, mappa);
+      let R = kMax ? [tratti(M.strade.filter(q => q.k <= kMax), T, q => Math.max(q.w * s, wm * [1.3, 1, 0.8][q.k - 1], 0.8)), kMax > 1 ? aree(M.piazze || [], T, win) : null] : null;
+      R = pezzi(apri(U(I(U(R || []), A), cornice), 0.35), 15).c;
+      const Rc = OFF(R, c ? c + 0.1 : 0);
+      // acqua e verde
+      let W = p.acqua ? U(aree(M.acqua, T, win), tratti(M.fiumi || [], T, q => Math.max(q.w * s, 0.9))) : null;
+      W = pezzi(apri(I(W, mappa), 0.4), 4).c;
+      let V = p.verde ? D(I(aree(M.verde, T, win), mappa), W) : null;
+      V = pezzi(apri(V, 0.4), 4).c;
+      // palazzi: per altezza, dal più alto; ogni livello comprende quelli sopra, così non ci sono sbalzi
+      let C = null, CF = null, liv = [], nP = 0, senza = 0;
+      if (p.palazzi) {
+        const gruppi = new Map(), hs = M.palazzi.map(q => Math.min(80, Math.max(0.8, (q.h || +p.hStd) * s * +p.exagP))), top = Math.max(0.8, ...hs), passo = Math.max(0.4, Math.ceil(top / livelli / 0.2) * 0.2);
+        const limite = D(mappa, Rc), base = bnd(mappa);
+        M.palazzi.forEach((q, i) => {
+          const [x, y] = T(q.r[0][0]);
+          if (x > base.x0 && x < base.x1 && y > base.y0 && y < base.y1) { nP++; if (!q.h) senza++; }
+          const h = Math.max(0.8, Math.round(hs[i] / passo) * passo).toFixed(2);
+          if (!gruppi.has(h)) gruppi.set(h, []); gruppi.get(h).push(q.r);
+        });
+        let acc = null;
+        for (const h of [...gruppi.keys()].sort((a, b) => b - a)) {
+          acc = U(acc, aree(gruppi.get(h), T, win)); if (!acc) continue;
+          const q = apri(I(chiudi(acc, 0.3), limite), 0.4);
+          if (!vuoto(q)) liv.push({ h: +h, c: q });
+        }
+        if (liv.length) {
+          C = liv[liv.length - 1].c;
+          // cortili chiusi: nei fogli sarebbero pezzetti staccati, quindi il fondo sale fino al terreno
+          const cort = C.toPolygons().filter(q => { const a = S.areaDi(q); return a < 0 && a > -150; }).map(q => q.slice().reverse());
+          CF = apri(D(D(U(C, cs(cort)), Rc), c ? W : null), 0.4);
+          CF = U(CF, C);
+        }
+      }
+      return { R: salvaCS(R), W: salvaCS(W), V: salvaCS(V), C: salvaCS(C), CF: salvaCS(CF), liv: liv.map(l => ({ h: l.h, c: salvaCS(l.c) })), nP, senza };
+    }
+    const sagoma = (g) => (g.tondo ? cerchio(0, 0, g.W / 2, 180) : RECT(-g.W / 2, -g.Hq / 2, g.W / 2, g.Hq / 2));
+
+    // nord: un angolo del colore delle strade (in alto a destra; nel tondo in cima) con la freccia e la N traforate
+    function bollo(g) {
+      if (!g.nord) return null;
+      const { x, y, r } = g.nord, X = g.W / 2 + 1, Y = g.Hq / 2 + 1;
+      return U(cerchio(x, y, r), ...(g.tondo ? [RECT(x - r, y, x + r, Y)] : [RECT(x, y - r, X, Y), RECT(x - r, y, X, Y)]));
+    }
+    function freccia(g) {
+      const { x, y, r } = g.nord, N = H.decor.textCS(['N'], 'tondo', r * 0.66);
+      return U(cs([[[x, y + r * 0.82], [x - r * 0.42, y], [x, y + r * 0.2], [x + r * 0.42, y]]]), reg(N.translate([x, y - r * 0.46])));
+    }
+
+    // terreno: solido da z = 0 alla quota di ogni punto; dz lo alza tutto
+    function rilievo(M, g, alt) {
+      const q = M.quote, L = M.lato * 1, N = 72, x0 = -g.W / 2 - 1, y0 = -g.Hq / 2 - 1, w = g.W + 2, h = g.Hq + 2;
+      const at = (x, y) => {
+        const cl = (v) => Math.max(0, Math.min(q.n - 1.0001, v)), u = cl(((x - g.xc) / g.s / L + 0.5) * (q.n - 1)), v = cl(((y - g.yc) / g.s / L + 0.5) * (q.n - 1)), i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, z = (m, n) => q.z[n * q.n + m];
+        return (z(i, j) * (1 - a) + z(i + 1, j) * a) * (1 - b) + (z(i, j + 1) * (1 - a) + z(i + 1, j + 1) * a) * b;
+      };
+      const hs = [];
+      for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) hs.push(at(x0 + w * i / N, y0 + h * j / N));
+      const lo = Math.min(...hs), hi = Math.max(...hs), k = g.s * alt, n1 = N + 1;
+      const solido = (dz) => {
+        const v = [], t = [];
+        for (const top of [0, 1]) for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) v.push(x0 + w * i / N, y0 + h * j / N, top ? dz + (hs[j * n1 + i] - lo) * k : 0);
+        const B = (i, j) => j * n1 + i, Tt = (i, j) => n1 * n1 + B(i, j);
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { t.push(Tt(i, j), Tt(i + 1, j), Tt(i + 1, j + 1), Tt(i, j), Tt(i + 1, j + 1), Tt(i, j + 1)); t.push(B(i, j), B(i + 1, j + 1), B(i + 1, j), B(i, j), B(i, j + 1), B(i + 1, j + 1)); }
+        const lato = (a, b, c, d) => t.push(a, b, d, a, d, c);   // a, b sotto; c, d sopra
+        for (let i = 0; i < N; i++) { lato(B(i, 0), B(i + 1, 0), Tt(i, 0), Tt(i + 1, 0)); lato(B(i + 1, N), B(i, N), Tt(i + 1, N), Tt(i, N)); lato(B(0, i + 1), B(0, i), Tt(0, i + 1), Tt(0, i)); lato(B(N, i), B(N, i + 1), Tt(N, i), Tt(N, i + 1)); }
+        return reg(new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(v), triVerts: new Uint32Array(t) })));
+      };
+      return { solido, dis: (hi - lo), alto: (hi - lo) * k };
+    }
+
+    function mappa(p) {
+      const parts = [], info = [], notes = [], T = H.decor;
+      const MO = (p.luogo && S.get(p.luogo.id)) || S.esempio(), finta = MO.id === 'esempio', igm = !!MO.igm && p.fonte !== 'osm', soloIgm = igm && p.fonte === 'igm';
+      const M = root.SPIGM ? root.SPIGM.vista(MO, p.fonte || 'insieme') : MO;
+      const strati = p.modo !== 'multi', tondo = p.forma === 'tondo', W = +p.larghezza, Hq = tondo ? W : +p.altezza, bed = +p.piatto, t = +p.foglio, tb = +p.base, c = strati ? +p.gioco : 0;
+      const ril = !strati && p.rilievo && !!M.quote;
+      if (!strati && p.rilievo && !M.quote) notes.push('Le quote del terreno di questa mappa non ci sono: il quadro è piatto. Riscarica la mappa per averle');
+
+      // ---- targhetta: fascia in basso, del colore delle strade, con le scritte del colore del terreno ----
+      let hb = 0, testo = null;
+      const bordo = p.cornice ? 4 : 3;
+      if (p.targhetta) {
+        const gradi = (v, a, b) => `${Math.abs(v).toFixed(4).replace('.', ',')}° ${v >= 0 ? a : b}`;
+        const r1 = String(p.titolo || '').trim() || (finta ? 'La mia città' : M.nome), r2 = [String(p.sotto || '').trim(), p.coord ? `${gradi(M.lat, 'N', 'S')}  ${gradi(M.lon, 'E', 'O')}` : ''].filter(Boolean).join('  -  ');
+        const cap = +p.altTesto;
+        // ogni riga coi suoi ponticelli: nei fogli la scritta è traforata e si vede il terreno sotto; nel multicolore è a filo
+        const riga = (r, h, y) => { const q = r && T.textCS([r], p.carattere, h); return q ? reg((strati ? ponti(q, h) : q).translate([0, y])) : null; };
+        const mk = (k) => { const c1 = r1 ? cap * k : 0, c2 = r2 ? Math.max(5.5, cap * 0.6) * k : 0; return U(riga(r1, c1, 0), riga(r2, c2, r1 ? -0.75 * (c1 + c2) - 0.5 : 0)); };
+        let q = r1 || r2 ? mk(1) : null;
+        if (q) {
+          const posto = (h) => { const cy = tondo ? -W / 2 + W * 0.09 + bordo + h / 2 : -Hq / 2 + bordo + 2 + h / 2, giu = cy - h / 2, largo = tondo ? 2 * Math.sqrt(Math.max(0, (W / 2 - bordo - 1) ** 2 - giu * giu)) : W - 2 * bordo - 6; return { cy, largo }; };
+          let b = bnd(q), o = posto(b.h);
+          if (b.w > o.largo) { q = mk(o.largo / b.w * 0.97); b = bnd(q); o = posto(b.h); if (b.w > o.largo) { const f = o.largo / b.w; q = reg(q.scale([f, f])); b = bnd(q); } notes.push('~Scritta della targhetta rimpicciolita per farla stare'); }
+          hb = o.cy + b.h / 2 + 2.5 + Hq / 2;
+          testo = reg(q.translate([-(b.x0 + b.x1) / 2, o.cy - (b.y0 + b.y1) / 2]));
+        }
+      }
+
+      // ---- scala: il lato lungo della parte con la mappa copre il lato dell'area ----
+      const L = Math.min(+p.latoM, M.lato), hm = Hq - hb, s = (tondo ? W : Math.max(W, hm)) / L;
+      if (+p.latoM > M.lato + 0.5 && !finta) notes.push(`La mappa scaricata è di ${fmt(M.lato)} m: per ${fmt(+p.latoM)} m premi di nuovo Scarica mappa`);
+      const g = { W, Hq, tondo, s, xc: 0, yc: tondo ? 0 : hb / 2, hb, bordo, c, livelli: ril ? 8 : 24 };
+      if (p.nord) { const r = Math.max(7, Math.min(12, W * 0.035)); g.nord = tondo ? { x: 0, y: W / 2 - bordo - r, r } : { x: W / 2 - bordo - r, y: Hq / 2 - bordo - r, r }; testo = U(testo, freccia(g)); }
+      const A = sagoma(g), Z = prepara(M, p, g), { R, W: acqua, V: verde, C, CF, liv } = Z;
+      const cAcqua = !vuoto(acqua), cVerde = !vuoto(verde);
+
+      // ---- tessere, quando il quadro non sta nel piatto ----
+      const M0 = 6, nx = W > bed - M0 ? Math.ceil(W / (bed - M0 - 12)) : 1, ny = Hq > bed - M0 ? Math.ceil(Hq / (bed - M0 - 12)) : 1, nT = nx * ny;
+      // dispari: i fogli alternati hanno i tagli spostati di 12 mm, così ogni giunto è coperto dal foglio sopra
+      const dividi = (m, dispari) => {
+        if (nT === 1) return [{ m, n: '' }];
+        const out = [], sp = dispari === null ? 0 : dispari ? 6 : -6, taglio = (i, n, l) => (i === 0 ? -l / 2 - 5 : i === n ? l / 2 + 5 : -l / 2 + l * i / n + sp);
+        for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+          const q = reg(m.intersect(box(taglio(i, nx, W) + (i ? 0.05 : 0), taglio(j, ny, Hq) + (j ? 0.05 : 0), -5, taglio(i + 1, nx, W) - (i + 1 < nx ? 0.05 : 0), taglio(j + 1, ny, Hq) - (j + 1 < ny ? 0.05 : 0), 500)));
+          if (!q.isEmpty()) out.push({ m: q, n: ` ${'ABCDEFGH'[i]}${ny - j}` });
+        }
+        return out;
+      };
+      // fonte dei dati, incisa dietro
+      const firma = (m) => {
+        const q0 = T.textCS([soloIgm ? 'Mappa (C) IGM - DBSN' : 'Mappa (C) OpenStreetMap contributors' + (igm ? ', IGM' : '')], 'tondo', 4); if (!q0 || finta) return m;
+        const larg = Math.min(W / nx, tondo ? W * 0.7 : W) - 14, b = bnd(q0), f = Math.min(1, larg / b.w), cx = nx % 2 ? 0 : W / nx / 2, cy = ny % 2 ? 0 : -Hq / ny / 2;
+        return sub(m, EXT(reg(reg(q0.scale([-f, f])).translate([cx, cy])), -1, 0.3));
+      };
+
+      const col = { base: p.colBase, acqua: p.colAcqua, verde: p.colVerde, terreno: p.colTerreno, strade: p.colStrade };
+      let ztop, tutto = [], fogli = [], staccati = 0;     // tutto: solidi montati, per appoggiare il segnaposto
+      if (strati) {
+        // dall'alto in basso: i pezzetti staccati di un foglio non si incollano a mano, salgono dal fondo come i palazzi
+        // (e bucano i fogli sotto). Quelli delle strade si tolgono: sotto c'è il terreno.
+        const PICCOLO = 400, def = [];
+        if (cAcqua) def.push(['Acqua', col.acqua, A]);
+        if (cVerde) def.push(['Verde', col.verde, D(A, D(acqua, R))]);
+        def.push(['Terreno', col.terreno, D(A, D(U(acqua, verde), R))], ['Strade', col.strade, R]);
+        const sopra = [], colonne = [];
+        let pieno = CF;
+        for (let i = def.length - 1; i >= 0; i--) {
+          const [nome, colore, area] = def[i], q = apri(D(area, OFF(pieno, c)), 0.4);
+          if (vuoto(q)) { sopra.unshift(null); continue; }
+          const l = q.decompose().map(reg).map(k => ({ k, a: k.area() })).sort((x, y) => y.a - x.a), tieni = l.filter((x, j) => !j || x.a >= PICCOLO), via = l.filter((x, j) => j && x.a < PICCOLO && x.a >= 1);
+          if (via.length && nome !== 'Strade') { const u = reg(CrossSection.compose(via.map(x => x.k))); colonne.push({ i, c: u }); pieno = U(pieno, u); }
+          staccati += tieni.length - 1;
+          sopra.unshift({ nome, colore, c: tieni.length === 1 ? tieni[0].k : reg(CrossSection.compose(tieni.map(x => x.k))) });
+        }
+        if (sopra.some(q => !q)) throw new Error('un foglio resta vuoto: allarga il quadro o riduci l\'area');
+        const zt = tb + (sopra.length - 1) * t;
+        ztop = tb + sopra.length * t;
+        const base = [EXT(A, 0, tb), EXT(CF, tb, zt), ...colonne.map(q => EXT(q.c, tb, tb + (q.i + 1) * t))];
+        // dal livello più basso in su; ognuno parte da quello sotto
+        let z = tb;
+        for (const l of liv.slice().reverse()) { base.push(EXT(l.c, z, ztop + l.h)); z = ztop + l.h; }
+        const fondo = firma(SU(base));
+        tutto.push(fondo);
+        for (const q of dividi(fondo, false)) parts.push({ name: 'Foglio 1 Fondo e palazzi' + q.n, m: q.m, role: 'body', color: col.base });
+        sopra.forEach((f, i) => {
+          const m = EXT(i === sopra.length - 1 && testo ? D(f.c, testo) : f.c, tb + i * t, tb + (i + 1) * t);
+          tutto.push(m); fogli.push(f.nome.toLowerCase());
+          for (const q of dividi(m, i % 2 === 0)) parts.push({ name: `Foglio ${i + 2} ${f.nome}${q.n}`, m: q.m, role: 'body', color: f.colore });
+        });
+        if (staccati) notes.push(`~${staccati === 1 ? 'Un pezzo dei fogli è staccato' : staccati + ' pezzi dei fogli sono staccati'} dal resto (isole tra strade, acqua o verde): si ${staccati === 1 ? 'incolla' : 'incollano'} a parte, guardando l'anteprima`);
+      } else {
+        const colP = p.colP === 'strade' ? 'strade' : 'terreno';
+        const CT = U(C, liv.map(l => l.c)), areaR = D(D(R, CT), testo), areaW = D(D(acqua, R), CT), areaV = D(D(D(verde, R), acqua), CT), aree4 = { strade: areaR, acqua: areaW, verde: areaV }, sol = {};
+        ztop = tb + t;
+        if (ril) {
+          const E = rilievo(M, g, +p.exagT), Zm = tb + E.alto + 200, Ta = reg(E.solido(tb).intersect(EXT(A, 0, Zm))), Tt = reg(E.solido(tb + t).intersect(EXT(A, 0, Zm))), pelle = sub(Tt, Ta);
+          for (const [k, a] of Object.entries(aree4)) if (!vuoto(a)) sol[k] = reg(pelle.intersect(EXT(a, 0, Zm)));
+          const tolte = SU([...Object.values(sol)]);
+          sol.terreno = tolte ? sub(Tt, tolte) : Tt;
+          const B = SU(liv.map(l => reg(E.solido(tb + t + l.h).intersect(EXT(l.c, 0, Zm)))));
+          if (B) { if (colP === 'terreno') sol.terreno = SU([sol.terreno, B]); else { sol.terreno = sub(sol.terreno, B); sol.strade = SU([sol.strade, sub(B, Ta)]); sol.terreno = SU([sol.terreno, Ta]); } }
+          info.push(['Rilievo', `${fmt(E.dis)} m di dislivello, ${fmt(E.alto)} mm nel quadro (× ${fmt(+p.exagT)})`]);
+          if (E.alto > 60) notes.push('Il rilievo supera i 60 mm: abbassa l\'esagerazione del terreno');
+          if (E.alto < 1) notes.push('~Qui il terreno è quasi piatto: il rilievo si vede appena');
+        } else {
+          for (const [k, a] of Object.entries(aree4)) if (!vuoto(a)) sol[k] = EXT(a, tb, ztop);
+          const resto = D(A, U(areaR, areaW, areaV, CT)), B = [];
+          let z = tb;
+          for (const l of liv.slice().reverse()) { B.push(EXT(l.c, z, ztop + l.h)); z = ztop + l.h; }
+          sol.terreno = SU([EXT(A, 0, tb), EXT(resto, tb, ztop), ...(colP === 'terreno' ? B : [])]);
+          if (colP === 'strade' && B.length) sol.strade = SU([sol.strade, ...B]);
+        }
+        sol.terreno = firma(sol.terreno);
+        const nomi = { terreno: colP === 'terreno' ? 'Terreno e palazzi' : 'Terreno', strade: colP === 'strade' ? 'Strade e palazzi' : 'Strade', verde: 'Verde', acqua: 'Acqua' };
+        for (const k of ['terreno', 'strade', 'verde', 'acqua']) {
+          if (!sol[k] || sol[k].isEmpty()) continue;
+          tutto.push(sol[k]); fogli.push(nomi[k].toLowerCase());
+          for (const q of dividi(sol[k], null)) parts.push({ name: nomi[k] + q.n, m: q.m, role: 'body', color: col[k], group: 'Quadro' + q.n });
+        }
+      }
+
+      // ---- segnaposto: appoggiato in alto, sopra i palazzi vicini, con un gambo fino al punto ----
+      const colX = strati ? p.colSegna : col.strade, colC = strati ? p.colCornice : col.strade;
+      if (p.segnaposto && p.segnaposto !== 'nessuno') {
+        const d = +p.dimSegna, o = Array.isArray(p.posSegna) ? p.posSegna : [0, 0], x = g.xc + (+o[0] || 0), y = g.yc + (+o[1] || 0);
+        // sotto i 10 mm si assottigliano anche gambo, punta e spessore, se no il gambo sporge dalla figura
+        const rg = Math.min(1.5, Math.max(0.5, d * 0.15)), sp = Math.min(2, Math.max(0.8, d * 0.3));
+        const icona = p.segnaposto === 'cuore'
+          ? cs([Array.from({ length: 72 }, (_, i) => { const a = 2 * Math.PI * i / 72; return [16 * Math.sin(a) ** 3 * d / 32, (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a) + 2) * d / 32]; }).reverse()])
+          : D(reg(CrossSection.hull([cerchio(0, 0, rg + 0.2 * Math.min(1, d / 10), 24), cerchio(0, d * 0.62, d * 0.36)])), d >= 5 ? cerchio(0, d * 0.62, d * 0.14) : null);
+        const qui = reg(icona.translate([x, y]));
+        if (vuoto(D(OFF(cerchio(x, y, 2), 0.5), A))) {
+          const alto = (area, se) => { const col3 = EXT(area, 0, 500); let z = se; for (const m of tutto) { const q = reg(m.intersect(col3)); if (!q.isEmpty()) z = Math.max(z, q.boundingBox().max[2]); } return z; };
+          const zp = alto(cerchio(x, y, rg, 24), ztop), zi = Math.max(zp, alto(OFF(qui, 0.4), zp)), gambo = zi - zp > 0.3;
+          const m = SU([EXT(qui, zi, zi + sp), gambo ? EXT(cerchio(x, y, rg, 24), zp, zi + 0.5) : null]);
+          parts.push({ name: 'Segnaposto', m, print: reg(m.rotate([180, 0, 0])), role: 'body', color: colX });
+          info.push(['Segnaposto', gambo ? `con un gambo di ${fmt(zi - zp)} mm: si incolla nel punto e resta sopra i palazzi vicini` : 'si incolla piatto nel punto']);
+        } else notes.push('Il segnaposto è fuori dal quadro: riportalo dentro con le frecce');
+      }
+
+      // ---- cornice ----
+      if (p.cornice) {
+        const wc = +p.largCornice, tasca = OFF(A, 0.3), fuori = OFF(tasca, wc, tondo ? 'Round' : 'Miter'), zb = ril ? -1.6 : 0, zf = ril ? tb + t + 2 : Math.max(ztop + 1.8, 5.2);
+        let m = ril ? SU([EXT(D(fuori, tasca), zb, zf), EXT(D(fuori, OFF(A, -4)), zb, -0.1)]) : SU([EXT(D(fuori, tasca), zb, zf), EXT(D(fuori, OFF(A, -2)), ztop + 0.2, zf)]);
+        const gancio = p.gancio && wc >= 14, yg = Hq / 2 + 0.3 + (wc - 11.2) / 2 + 3.9, xg = tondo ? [0] : [-W / 4, W / 4];
+        if (gancio) for (const x of xg) {
+          const e = cerchio(x, yg, 3.9), su = (r) => reg(CrossSection.hull([cerchio(x, yg, r), cerchio(x, yg + 3.4, r)]));
+          m = sub(m, SU([EXT(e, zb - 1, zb + 4.2), EXT(su(2.2), zb - 1, zb + 4.2), EXT(su(3.9), zb + 1.4, zb + 4.2)]));
+        }
+        const est = bnd(fuori), gira = (q) => (ril ? q : reg(q.rotate([180, 0, 0]))), agg = (q, n, r = 0) => { if (!q.isEmpty()) parts.push({ name: 'Cornice' + n, m: q, print: gira(r ? reg(q.rotate([0, 0, r])) : q), role: 'body', color: colC }); };
+        let nC = 1;
+        if (est.w <= bed - M0 && est.h <= bed - M0) agg(m, '');
+        else if (tondo) {
+          // spicchi centrati in alto (il gancio sta in mezzo al primo), girati con la corda in orizzontale
+          const r = est.w / 2; nC = 4; while (2 * r * Math.sin(Math.PI / nC) > bed - 12) nC++;
+          for (let k = 0; k < nC; k++) {
+            const a = Math.PI / 2 + 2 * Math.PI * k / nC, h = Math.PI / nC - 0.05 / r, F = 2 * r;
+            agg(reg(m.intersect(EXT(cs([[[0, 0], [F * Math.cos(a - h), F * Math.sin(a - h)], [F * Math.cos(a + h), F * Math.sin(a + h)]]]), -5, 100))), ` ${k + 1}`, 90 - a * 180 / Math.PI);
+          }
+        } else {
+          // quattro lati tagliati a 45°, divisi ancora se più lunghi del piatto
+          nC = 0;
+          const X = est.x1, Y = est.y1, k = wc + 5, g2 = 0.05;
+          const lati = [['sopra', [[-X, Y], [-X + k, Y - k], [X - k, Y - k], [X, Y]], 0], ['sotto', [[-X, -Y], [X, -Y], [X - k, -Y + k], [-X + k, -Y + k]], 0], ['sinistra', [[-X, -Y], [-X + k, -Y + k], [-X + k, Y - k], [-X, Y]], 1], ['destra', [[X, -Y], [X, Y], [X - k, Y - k], [X - k, -Y + k]], 1]];
+          for (const [n, poly, ax] of lati) {
+            const a = S.areaDi(poly) < 0 ? poly.reverse() : poly, len = ax ? 2 * Y : 2 * X, q = Math.ceil(len / (bed - 12)), pezzo = OFF(cs([a]), -g2);
+            for (let i = 0; i < q; i++) {
+              const u0 = -len / 2 + len * i / q + g2, u1 = -len / 2 + len * (i + 1) / q - g2, w = ax ? RECT(-X - 9, u0, X + 9, u1) : RECT(u0, -Y - 9, u1, Y + 9);
+              agg(reg(m.intersect(EXT(I(pezzo, w), -5, 100))), ` ${n}${q > 1 ? ' ' + (i + 1) : ''}`); nC++;
+            }
+          }
+        }
+        info.push(['Cornice', `${fmt(est.w)} × ${fmt(est.h)} mm, ${nC === 1 ? 'un pezzo' : nC + ' pezzi da incollare'}; ${ril ? 'il quadro si appoggia da davanti' : 'il quadro entra da dietro'}${gancio ? `. ${tondo ? 'Un\'asola' : `Due asole a ${fmt(W / 2)} mm tra loro`} dietro per viti con testa fino a 7 mm e gambo fino a 4 mm` : ''}`]);
+        if (p.gancio && !gancio) notes.push('Per le asole la cornice deve essere larga almeno 14 mm: non le ho messe');
+      }
+
+      // ---- scheda ----
+      const alt = Math.max(ztop, ...tutto.map(m => m.boundingBox().max[2]));
+      const testa = [];
+      testa.push(['Luogo', finta ? 'città inventata, solo d\'esempio: cerca un luogo e scarica la sua mappa' : `${M.nome || 'coordinate'} (${M.lat.toFixed(5)}, ${M.lon.toFixed(5)}), dati del ${M.data.split('-').reverse().join('/')}`]);
+      testa.push(['Quadro', `${tondo ? 'Ø ' + fmt(W) : fmt(W) + ' × ' + fmt(Hq)} mm, alto ${fmt(alt)} mm; ${fmt(L)} m di città, scala 1:${Math.round(1000 / s / 10) * 10}`]);
+      if (p.palazzi) testa.push(['Palazzi', Z.nP ? `${Z.nP}${Z.senza ? `; ${Z.senza} senza altezza nei dati, messi a ${fmt(+p.hStd)} m` : ''}` : 'nessuno in quest\'area']);
+      if (strati) {
+        testa.push(['Ordine di montaggio', `dal basso: ${['fondo con i palazzi', ...fogli].map((f, i) => `${i + 1} ${f}`).join(' → ')}`]);
+        testa.push(['Come si monta', `foglio 1 sul tavolo coi palazzi in su; gli altri si infilano dall'alto, in ordine di numero, finché toccano quello sotto. Prova tutto a secco, poi un velo di colla.${p.segnaposto && p.segnaposto !== 'nessuno' ? ' Poi il segnaposto.' : ''}${p.cornice ? ' Per ultima la cornice: si cala da davanti e il quadro resta nella sua battuta' : ''}`]);
+        testa.push(['Spessori', `fondo ${fmt(tb)} mm, fogli ${fmt(t)} mm l'uno; un colore per foglio, ognuno su un piatto suo (gioco dei fori ${String(c).replace('.', ',')} mm per lato)`]);
+      } else testa.push(['Filamenti', `${fogli.length}: ${fogli.join(' · ')} (una parte per filamento nel 3MF)`], ['Stampa', 'serve una stampante multicolore (AMS, MMU…)']);
+      if (nT > 1) testa.push(['Tessere', `${nT} (${nx} × ${ny})${strati ? ', con i giunti dei fogli sfalsati di 12 mm: ogni foglio tiene unite le tessere di quello sotto' : ', da incollare di fianco'}. A1 è in alto a sinistra`]);
+      const manca = [p.acqua && !cAcqua && 'acqua', p.verde && !cVerde && 'verde'].filter(Boolean);
+      if (manca.length) notes.push(`~In quest'area non c'è ${manca.join(' né ')}: ${strati ? 'niente foglio' : 'colore non usato'}`);
+      if (s * 6.5 < 0.8 && p.strade !== 'nessuna' && p.strade !== 'principali') notes.push('~A questa scala le vie sono più larghe del vero e mangiano i palazzi: prova solo le strade principali o un\'area più piccola');
+      if (!finta) info.push(['Dati', `© ${[soloIgm ? '' : 'OpenStreetMap contributors', igm ? 'IGM (DBSN)' : ''].filter(Boolean).join(' e ')}, licenza ODbL (inciso dietro)`]);
+      for (const n of notes) info.push(['Nota', n]);
+      return { parts, info: testa.concat(info), view: [-0.25, -0.8, 1], bed, piattiColore: true };
+    }
+    return { mappa };
+  });
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
 // Barattoli tondi con tappo a vite: filetto grosso a un principio, lungo poco meno di un giro, quindi si chiude con un giro solo.
 // Si aggancia al motore di geom.js tramite SPRECOLO_EXT. Coordinate in mm, z verso l'alto, barattolo chiuso centrato in (0, 0).
 // - il collo è più stretto del corpo di quanto servono filetto e parete del tappo: chiuso, il tappo è a filo con il barattolo;
@@ -13978,6 +14896,12 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     return { bastoncino };
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+// Impostazioni di sistema della Kobra S1 (0.20mm Standard, Anycubic PLA) da scrivere nei 3MF coi piatti (generato da tools/make-profilo.py).
+// fil = valori che si ripetono per ogni filamento.
+window.SPLAB_KS1 = {"base":{"accel_to_decel_enable":"1","accel_to_decel_factor":"50%","adaptive_bed_mesh_margin":"0","align_infill_direction_to_model":"0","alternate_extra_wall":"0","auxiliary_fan":"1","bbl_calib_mark_logo":"1","bed_custom_model":"","bed_custom_texture":"","bed_exclude_area":[],"bed_mesh_max":"0,0","bed_mesh_min":"0,0","bed_mesh_probe_distance":"0,0","bed_temperature_formula":"by_highest_temp","before_layer_change_gcode":"{if layer_num==0} ; PURGE LINE\nM204 P500\nSET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=9\nG1 Z0.50 F900 ; for object exclusion\nG1 X89.365 Y255 F18000\nG1 Z.25 F900\nG1 E0.8 F2400\nG1 E0.6 F2400\nG1 F3000\nG1 X158.835 Y255 E3.72454\nG1 X158.835 Y255.45 E.0252\nG1 X89.365 Y255.45 E3.72454\nG1 X89.365 Y255.02 E.02305\nG1 Z0.5 F600\n{endif}","best_object_pos":"0.5,0.5","bottom_shell_layers":"3","bottom_shell_thickness":"0","bottom_solid_infill_flow_ratio":"1","bottom_surface_density":"100%","bottom_surface_filament_id":"0","bottom_surface_pattern":"monotonic","bridge_acceleration":"50%","bridge_angle":"0","bridge_density":"100%","bridge_flow":"1","bridge_no_support":"0","bridge_speed":"50","brim_ears_detection_length":"1","brim_ears_max_angle":"125","brim_flow_ratio":"1","brim_object_gap":"0.1","brim_type":"auto_brim","brim_width":"5","calib_flowrate_topinfill_special_order":"0","change_extrusion_role_gcode":"","change_filament_gcode":"; FLUSH_START\n;@2026-05-08\n;;; M400 P0\n\n; 1\n;;; G90\n;;; G1 Z{toolchange_z+2} F480\n;;; G1 Y25 F18000\n;;; G1 X261 F18000\n;;; G1 Y1 F600\n;;; M400 P2730\n;;; G1 Y25 F3000\n;;; M400 P76250\n;;; M400 P35780\n; 2.1\n;;; G90\n;;; G1 Y240 F6000\n;;; G1 X47 F6000\n;;; M400 P0\nT[next_extruder] ; change extruder\n;;; M400 P{flush_length*300} ; ={flush_length}*300\n; 2.2\n;;; G1 X47 Y276 F600\n;;; G1 X47 Y230 F12000\n;;; G1 X47 Y276 F600\n;;; G1 X47 Y230 F12000\n; 3.1\n;;; G1 F36000\n;;; G1 Y250\n;;; G1 F8000\n;;; G1 X81\n;;; G1 Y273\n; 3.2\n;;; G1 F8000\n;;; G1 X96\n;;; G1 X81\n;;; G1 F8000\n;;; G1 X96\n;;; G1 X81\n;;; G1 F8000\n;;; G1 X96\n;;; G1 X81\n;;; G1 X96\n;;; G1 X81\n;;; G1 X96\n;;; G1 X81\n;;; G1 X96\n;;; G1 X81\n; 3.3\n;;; G1 X72\n;;; G1 X77\n;;; G1 Z{toolchange_z}\n;;; M400 P0\n; FLUSH_END","color_merge":"0","cooling_tube_length":"0","cooling_tube_retraction":"0","counterbore_hole_bridging":"none","curr_bed_type":"Textured PEI Plate","default_acceleration":"10000","default_bed_type":"","default_filament_profile":["Anycubic PLA @Anycubic Kobra S1 0.4 nozzle"],"default_jerk":"9","default_junction_deviation":"0","default_nozzle_volume_type":["Standard"],"default_print_profile":"0.20mm Standard @Anycubic Kobra S1 0.4 nozzle","deretraction_speed":["0"],"detect_narrow_internal_solid_infill":"1","detect_overhang_wall":"1","detect_thin_wall":"0","disable_m73":"0","dont_filter_internal_bridges":"disabled","draft_shield":"disabled","elefant_foot_compensation":"0.1","elefant_foot_compensation_layers":"1","emit_machine_limits_to_gcode":"1","enable_arc_fitting":"0","enable_extra_bridge_layer":"disabled","enable_filament_ramming":"0","enable_long_retraction_when_cut":"0","enable_mixed_color_sublayer":"0","enable_overhang_speed":"1","enable_prime_tower":"1","enable_support":"0","enforce_support_layers":"0","ensure_vertical_shell_thickness":"ensure_all","exclude_object":"1","extra_loading_move":"0","extra_perimeters_on_overhangs":"1","extra_solid_infills":"","extruder_clearance_height_to_lid":"240","extruder_clearance_height_to_rod":"40","extruder_clearance_radius":"60","extruder_colour":["FF4D4F"],"extruder_offset":["0x0"],"extrusion_rate_smoothing_external_perimeter_only":"0","fan_kickstart":"0","fan_speedup_overhangs":"1","fan_speedup_time":"0","filament_map_mode":"Auto For Flush","filename_format":"{timestamp}-{if plate_name==\"\" then input_filename_base+\"_plate\" else plate_name endif}{\"(\"+plate_number+\")\"}_{filament_type[initial_tool]}_{layer_height}_{print_time}.gcode","fill_multiline":"1","filter_out_gap_fill":"0","first_layer_flow_ratio":"1","first_layer_print_sequence":["0"],"flush_into_infill":"0","flush_into_objects":"0","flush_into_support":"1","flush_multiplier":"1","from":"project","fuzzy_skin":"none","fuzzy_skin_first_layer":"0","fuzzy_skin_mode":"displacement","fuzzy_skin_noise_type":"classic","fuzzy_skin_octaves":"4","fuzzy_skin_persistence":"0.5","fuzzy_skin_point_distance":"0.8","fuzzy_skin_scale":"1","fuzzy_skin_thickness":"0.3","gap_fill_flow_ratio":"1","gap_fill_target":"topbottom","gap_infill_speed":"250","gcode_add_line_number":"0","gcode_comments":"0","gcode_flavor":"klipper","gcode_label_objects":"1","has_scarf_joint_seam":"0","head_wrap_detect_zone":[],"high_current_on_filament_swap":"0","hole_to_polyhole":"0","hole_to_polyhole_threshold":"0.01","hole_to_polyhole_twisted":"1","independent_support_layer_height":"1","infill_anchor":"400%","infill_anchor_max":"20","infill_combination":"0","infill_combination_max_layer_height":"100%","infill_direction":"45","infill_jerk":"9","infill_lock_depth":"1","infill_overhang_angle":"60","infill_shift_step":"0.4","infill_wall_overlap":"15%","initial_layer_acceleration":"500","initial_layer_infill_speed":"80","initial_layer_jerk":"9","initial_layer_line_width":"0.5","initial_layer_min_bead_width":"85%","initial_layer_print_height":"0.2","initial_layer_speed":"50","initial_layer_travel_speed":"100%","inner_wall_acceleration":"5000","inner_wall_filament_id":"0","inner_wall_flow_ratio":"1","inner_wall_jerk":"9","inner_wall_line_width":"0.45","inner_wall_speed":"300","interface_shells":"0","interlocking_beam":"0","interlocking_beam_layer_count":"2","interlocking_beam_width":"0.8","interlocking_boundary_avoidance":"2","interlocking_depth":"2","interlocking_orientation":"22.5","internal_bridge_angle":"0","internal_bridge_density":"100%","internal_bridge_flow":"1","internal_bridge_speed":"150%","internal_solid_filament_id":"0","internal_solid_infill_acceleration":"5000","internal_solid_infill_flow_ratio":"1","internal_solid_infill_line_width":"0.42","internal_solid_infill_pattern":"rectilinear","internal_solid_infill_speed":"250","ironing_angle":"0","ironing_flow":"10%","ironing_inset":"0","ironing_pattern":"rectilinear","ironing_spacing":"0.15","ironing_speed":"30","ironing_type":"no ironing","is_infill_first":"0","lateral_lattice_angle_1":"-45","lateral_lattice_angle_2":"45","layer_change_gcode":"; AFTER_LAYER_CHANGE [layer_num] @ [layer_z]mm","layer_height":"0.2","line_width":"0.42","long_retractions_when_cut":["0"],"machine_end_gcode":"G92 E0\nG1 E-2 F3000\n{if max_layer_z < max_print_height-1}G1 Z{z_offset+min(max_layer_z+2, max_print_height)} F900 ; Move print head further up\n{endif} \nG1 F12000; present print\nG1 X44;  throw_position_x\nG1 Y270; throw_position_y\nM140 S0 ; turn off heatbed\nM104 S0 ; turn off temperature\nM106 P1 S0 ; turn off fan\nM106 P2 S0\nM106 P3 S0\nM84; disable motors                  \n; disable stepper motors","machine_load_filament_time":"126.423","machine_max_acceleration_e":["20000","20000","20000"],"machine_max_acceleration_extruding":["20000","20000","20000"],"machine_max_acceleration_retracting":["20000","20000","20000"],"machine_max_acceleration_travel":["20000","20000","20000"],"machine_max_acceleration_x":["20000","20000","20000"],"machine_max_acceleration_y":["20000","20000","20000"],"machine_max_acceleration_z":["1000","1000","1000"],"machine_max_jerk_e":["15","15","15"],"machine_max_jerk_x":["15","15","15"],"machine_max_jerk_y":["15","15","15"],"machine_max_jerk_z":["15","15","15"],"machine_max_junction_deviation":["0","0"],"machine_max_speed_e":["600","300","780"],"machine_max_speed_x":["600","300","780"],"machine_max_speed_y":["600","300","780"],"machine_max_speed_z":["15","7.5","19.5"],"machine_min_extruding_rate":["0","0","0"],"machine_min_travel_rate":["0","0","0"],"machine_pause_gcode":"M600","machine_start_gcode":"G9111 bedTemp=[bed_temperature_initial_layer_single] extruderTemp=[first_layer_temperature[initial_tool]]\nM117","machine_tool_change_time":"0","machine_unload_filament_time":"0","make_overhang_printable":"0","make_overhang_printable_angle":"55","make_overhang_printable_hole_size":"0","manual_filament_change":"0","max_bridge_length":"10","max_layer_height":["0.28"],"max_resonance_avoidance_speed":"120","max_travel_detour_distance":"0","max_volumetric_extrusion_rate_slope":"0","max_volumetric_extrusion_rate_slope_segment_length":"3","min_bead_width":"85%","min_feature_size":"25%","min_layer_height":["0.08"],"min_length_factor":"0.5","min_resonance_avoidance_speed":"70","min_skirt_length":"0","min_width_top_surface":"300%","minimum_sparse_infill_area":"15","mmu_segmented_region_interlocking_depth":"0","mmu_segmented_region_max_width":"0","name":"project_settings","nozzle_diameter":["0.4"],"nozzle_height":"4","nozzle_hrc":"0","nozzle_type":"brass","nozzle_volume":["107"],"nozzle_volume_type":["Standard"],"only_one_wall_first_layer":"0","only_one_wall_top":"1","ooze_prevention":"0","other_layers_print_sequence":["0"],"other_layers_print_sequence_nums":"0","outer_wall_acceleration":"5000","outer_wall_filament_id":"0","outer_wall_flow_ratio":"1","outer_wall_jerk":"9","outer_wall_line_width":"0.42","outer_wall_speed":"200","overhang_1_4_speed":"0","overhang_2_4_speed":"50","overhang_3_4_speed":"30","overhang_4_4_speed":"10","overhang_flow_ratio":"1","overhang_reverse":"0","overhang_reverse_internal_only":"0","overhang_reverse_threshold":"50%","parking_pos_retraction":"0","pellet_modded_printer":"0","post_process":[],"precise_outer_wall":"0","precise_z_height":"0","preferred_orientation":"0","preheat_steps":"1","preheat_time":"0","prime_tower_brim_width":"5","prime_tower_width":"30","prime_volume":"30","print_compatible_printers":["Anycubic Kobra S1 0.4 nozzle"],"print_flow_ratio":"1","print_order":"default","print_sequence":"by layer","print_settings_id":"0.20mm Standard @Anycubic Kobra S1 0.4 nozzle","printable_area":["0x0","250x0","250x250","0x250"],"printable_height":"250","printer_flush_multiplier":"1","printer_model":"Anycubic Kobra S1","printer_settings_id":"Anycubic Kobra S1 0.4 nozzle","printer_structure":"corexy","printer_technology":"FFF","printer_variant":"0.4","printing_by_object_gcode":"","purge_in_prime_tower":"0","raft_contact_distance":"0.1","raft_expansion":"1.5","raft_first_layer_density":"90%","raft_first_layer_expansion":"5","raft_layers":"0","reduce_crossing_wall":"0","reduce_infill_retraction":"1","resolution":"0.012","resonance_avoidance":"0","retract_before_wipe":["0%"],"retract_length_toolchange":["0"],"retract_lift_above":["0"],"retract_lift_below":["249"],"retract_lift_enforce":["All Surfaces"],"retract_restart_extra":["0"],"retract_restart_extra_toolchange":["0"],"retract_when_changing_layer":["1"],"retraction_distances_when_cut":["0"],"retraction_length":["0.8"],"retraction_minimum_travel":["1"],"retraction_speed":["40"],"role_based_wipe_speed":"1","scan_first_layer":"0","scarf_angle_threshold":"155","scarf_joint_flow_ratio":"1","scarf_joint_speed":"30","scarf_overhang_threshold":"40%","seam_gap":"10%","seam_position":"aligned","seam_slope_conditional":"1","seam_slope_entire_loop":"0","seam_slope_inner_walls":"1","seam_slope_min_length":"10","seam_slope_start_height":"10%","seam_slope_steps":"10","seam_slope_type":"none","set_other_flow_ratios":"0","silent_mode":"1","single_extruder_multi_material":"1","single_extruder_multi_material_priming":"0","single_loop_draft_shield":"0","skeleton_infill_density":"25%","skeleton_infill_line_width":"100%","skin_infill_density":"25%","skin_infill_depth":"2","skin_infill_line_width":"100%","skirt_distance":"2","skirt_height":"1","skirt_loops":"0","skirt_speed":"50","skirt_start_angle":"-135","skirt_type":"combined","slice_closing_radius":"0.049","slicing_mode":"regular","slow_down_layers":"0","slowdown_for_curled_perimeters":"0","small_area_infill_flow_compensation":"0","small_area_infill_flow_compensation_model":["0,0","\n0.2,0.4444","\n0.4,0.6145","\n0.6,0.7059","\n0.8,0.7619","\n1.5,0.8571","\n2,0.8889","\n3,0.9231","\n5,0.9520","\n10,1"],"small_perimeter_speed":"50%","small_perimeter_threshold":"0","smooth_coefficient":"80","smooth_speed_discontinuity_area":"1","solid_infill_direction":"45","solid_infill_rotate_template":"","sparse_infill_acceleration":"100%","sparse_infill_density":"15%","sparse_infill_filament_id":"0","sparse_infill_flow_ratio":"1","sparse_infill_line_width":"0.45","sparse_infill_pattern":"grid","sparse_infill_rotate_template":"","sparse_infill_speed":"270","spiral_finishing_flow_ratio":"0","spiral_mode":"0","spiral_mode_max_xy_smoothing":"200%","spiral_mode_smooth":"0","spiral_starting_flow_ratio":"0","staggered_inner_seams":"0","standby_temperature_delta":"0","start_end_points":["30x-3","54x245"],"support_air_filtration":"1","support_angle":"0","support_base_pattern":"default","support_base_pattern_spacing":"2.5","support_bottom_interface_spacing":"0.5","support_bottom_z_distance":"0.2","support_chamber_temp_control":"0","support_critical_regions_only":"0","support_expansion":"0","support_filament":"0","support_flow_ratio":"1","support_interface_bottom_layers":"2","support_interface_filament":"0","support_interface_flow_ratio":"1","support_interface_loop_pattern":"0","support_interface_not_for_body":"1","support_interface_pattern":"auto","support_interface_spacing":"0.5","support_interface_speed":"80","support_interface_top_layers":"2","support_ironing":"0","support_ironing_flow":"10%","support_ironing_pattern":"rectilinear","support_ironing_spacing":"0.1","support_line_width":"0.42","support_multi_bed_types":"1","support_object_first_layer_gap":"0.2","support_object_xy_distance":"0.35","support_on_build_plate_only":"0","support_remove_small_overhang":"1","support_speed":"150","support_style":"default","support_threshold_angle":"30","support_threshold_overlap":"50%","support_top_z_distance":"0.18","support_type":"tree(auto)","symmetric_infill_y_axis":"0","template_custom_gcode":"","thick_bridges":"0","thick_internal_bridges":"0","thumbnails":"230x110/PNG","thumbnails_format":"PNG","thumbnails_internal":"512x512/PNG/top","thumbnails_internal_switch":"1","time_cost":"0","time_lapse_gcode":"","timelapse_type":"0","top_bottom_infill_wall_overlap":"15%","top_shell_layers":"5","top_shell_thickness":"1","top_solid_infill_flow_ratio":"1","top_surface_acceleration":"2000","top_surface_density":"100%","top_surface_filament_id":"0","top_surface_jerk":"9","top_surface_line_width":"0.42","top_surface_pattern":"monotonicline","top_surface_speed":"200","travel_acceleration":"10000","travel_jerk":"9","travel_slope":["3"],"travel_speed":"300","travel_speed_z":"0","tree_support_adaptive_layer_height":"1","tree_support_angle_slow":"25","tree_support_auto_brim":"1","tree_support_branch_angle":"45","tree_support_branch_angle_organic":"40","tree_support_branch_diameter":"2","tree_support_branch_diameter_angle":"5","tree_support_branch_diameter_organic":"2","tree_support_branch_distance":"5","tree_support_branch_distance_organic":"1","tree_support_brim_width":"3","tree_support_tip_diameter":"0.8","tree_support_top_rate":"30%","tree_support_wall_count":"0","upward_compatible_machine":[],"use_firmware_retraction":"0","use_relative_e_distances":"1","version":"2.0.0.7","wall_direction":"ccw","wall_distribution_count":"1","wall_generator":"classic","wall_loops":"2","wall_sequence":"inner wall/outer wall","wall_transition_angle":"10","wall_transition_filter_deviation":"25%","wall_transition_length":"100%","wipe":["1"],"wipe_before_external_loop":"0","wipe_distance":["1"],"wipe_on_loops":"0","wipe_speed":"80%","wipe_tower_bridging":"10","wipe_tower_cone_angle":"15","wipe_tower_extra_flow":"100%","wipe_tower_extra_rib_length":"0","wipe_tower_extra_spacing":"120%","wipe_tower_filament":"0","wipe_tower_fillet_wall":"1","wipe_tower_max_purge_speed":"90","wipe_tower_no_sparse_layers":"0","wipe_tower_rib_width":"8","wipe_tower_rotation_angle":"0","wipe_tower_type":"type2","wipe_tower_wall_type":"rib","wiping_volumes_extruders":["70","70","70","70","70","70","70","70","70","70"],"xy_contour_compensation":"0","xy_hole_compensation":"0","z_hop":["0.4"],"z_hop_types":["Slope Lift"],"z_offset":"0"},"fil":{"activate_air_filtration":"1","activate_chamber_temp_control":"0","adaptive_pressure_advance":"0","adaptive_pressure_advance_bridges":"0","adaptive_pressure_advance_model":"0.042,0.72,5000\n0.044,1.44,5000\n0.045,2.16,5000\n0.045,2.88,5000\n0.045,3.58,5000\n0.044,4.3,5000\n0.045,5.02,5000\n0.043,5.73,5000\n0.045,6.45,5000\n0.041,7.17,5000\n0.039,7.89,5000\n0.038,8.61,5000\n0.036,9.33,5000\n0.033,10.05,5000\n0.032,10.77,5000\n0.034,11.49,5000\n0.033,12.21,5000","adaptive_pressure_advance_overhangs":"0","additional_cooling_fan_speed":"60","chamber_temperature":"0","close_fan_the_first_x_layers":"1","complete_print_exhaust_fan_speed":"80","cool_plate_temp":"35","cool_plate_temp_initial_layer":"35","dont_slow_down_outer_wall":"0","during_print_exhaust_fan_speed":"60","enable_overhang_bridge_fan":"1","enable_pressure_advance":"1","eng_plate_temp":"0","eng_plate_temp_initial_layer":"0","fan_cooling_layer_time":"100","fan_cooling_layer_time_BRASS":"100","fan_cooling_layer_time_HS":"100","fan_max_speed":"100","fan_max_speed_BRASS":"100","fan_max_speed_HS":"100","fan_min_speed":"100","fan_min_speed_BRASS":"100","fan_min_speed_HS":"100","fan_p2_after_x_layers":"0","fan_p2_before_x_layers":"0","fan_p2_speed_before_x_layers":"0","fan_p3_speed":"0","fan_p4_speed":"0","fan_speed_after_x_layers":"100","fan_speed_before_x_layers":"0","filament_cooling_final_speed":"0","filament_cooling_initial_speed":"0","filament_cooling_moves":"0","filament_cost":"20","filament_density":"1.24","filament_deretraction_speed":"nil","filament_diameter":"1.75","filament_end_gcode":"; filament end gcode\n","filament_flow_ratio":"0.98","filament_ids":"GFPLA","filament_is_support":"0","filament_loading_speed":"0","filament_loading_speed_start":"0","filament_long_retractions_when_cut":"nil","filament_max_volumetric_speed":"16","filament_minimal_purge_on_wipe_tower":"15","filament_multitool_ramming":"0","filament_multitool_ramming_flow":"0","filament_multitool_ramming_volume":"0","filament_ramming_parameters":"120 100 6.6 6.8 7.2 7.6 7.9 8.2 8.7 9.4 9.9 10.0| 0.05 6.6 0.45 6.8 0.95 7.8 1.45 8.3 1.95 9.7 2.45 10 2.95 7.6 3.45 7.6 3.95 7.6 4.45 7.6 4.95 7.6","filament_retract_before_wipe":"nil","filament_retract_lift_above":"nil","filament_retract_lift_below":"nil","filament_retract_lift_enforce":"nil","filament_retract_restart_extra":"nil","filament_retract_when_changing_layer":"nil","filament_retraction_distances_when_cut":"nil","filament_retraction_length":"nil","filament_retraction_minimum_travel":"nil","filament_retraction_speed":"nil","filament_settings_id":"Anycubic PLA @Anycubic Kobra S1 0.4 nozzle","filament_shrink":"100%","filament_shrinkage_compensation_z":"100%","filament_soluble":"0","filament_stamping_distance":"0","filament_stamping_loading_speed":"0","filament_start_gcode":"; filament start gcode","filament_toolchange_delay":"0","filament_type":"PLA","filament_unloading_speed":"0","filament_unloading_speed_start":"0","filament_vendor":"Anycubic","filament_wipe":"nil","filament_wipe_distance":"nil","filament_z_hop":"nil","filament_z_hop_types":"nil","full_fan_speed_layer":"0","hot_plate_temp":"55","hot_plate_temp_initial_layer":"55","idle_temperature":"0","internal_bridge_fan_speed":"-1","ironing_fan_speed":"-1","nozzle_temperature":"210","nozzle_temperature_BRASS":"210","nozzle_temperature_HS":"220","nozzle_temperature_initial_layer":"220","nozzle_temperature_initial_layer_BRASS":"220","nozzle_temperature_initial_layer_HS":"220","nozzle_temperature_range_high":"240","nozzle_temperature_range_low":"190","overhang_fan_speed":"100","overhang_fan_threshold":"50%","pellet_flow_coefficient":"0.4157","pressure_advance":"0.035","reduce_fan_stop_start_freq":"1","required_nozzle_HRC":"3","slow_down_for_layer_cooling":"1","slow_down_layer_time":"8","slow_down_layer_time_BRASS":"8","slow_down_layer_time_HS":"12","slow_down_min_speed":"20","supertack_plate_temp":"35","supertack_plate_temp_initial_layer":"35","support_material_interface_fan_speed":"-1","temperature_vitrification":"55","textured_cool_plate_temp":"40","textured_cool_plate_temp_initial_layer":"40","textured_plate_temp":"55","textured_plate_temp_initial_layer":"55","wipe_tower_x":"165","wipe_tower_y":"230"}};
 
 </script>
 <script>
@@ -16037,6 +16961,49 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         { sec: 'Stampa', id: 'copie', label: 'Quante', type: 'int', min: 1, max: 8, def: 2 },
       ],
     },
+    mappa: {
+      label: 'Quadro mappa',
+      params: [
+        { sec: 'Luogo', id: 'luogo', label: 'Cerca un luogo', type: 'luogo', def: null },
+        { sec: 'Luogo', id: 'latoM', label: 'Lato dell\'area', type: 'num', min: 300, max: 4000, step: 50, def: 1000, unit: 'm', help: 'Quanta città entra nel lato lungo del quadro. 800-1200 m va bene per un centro; con aree grandi restano leggibili solo le strade principali. Dopo lo scarico puoi stringere senza scaricare di nuovo.' },
+        { sec: 'Luogo', id: 'scarica', label: 'Scarica mappa', type: 'scarica', def: null },
+        { sec: 'Luogo', id: 'fonte', label: 'Dati della mappa', type: 'fonte', def: 'insieme', show: p => !!p.luogo },
+        { sec: 'Quadro', id: 'modo', label: 'Come si stampa', type: 'select', menu: true, def: 'strati', options: [['strati', 'Strati da incollare, un colore per foglio'], ['multi', 'Un pezzo solo multicolore (4 filamenti)']],
+          help: 'Strati: ogni foglio si stampa con un filamento solo; i palazzi salgono dal fondo e passano nei fori dei fogli, che così si allineano da soli. Multicolore: serve una stampante con AMS, ACE o simili.' },
+        { sec: 'Quadro', id: 'forma', label: 'Forma', type: 'select', def: 'rett', options: [['rett', 'Rettangolo'], ['tondo', 'Tondo']] },
+        { sec: 'Quadro', id: 'larghezza', label: 'Larghezza', type: 'num', min: 60, max: 600, step: 5, def: 200, unit: 'mm', help: 'Senza la cornice. Se non sta nel piatto si divide da solo in tessere.' },
+        { sec: 'Quadro', id: 'altezza', label: 'Altezza', type: 'num', min: 60, max: 600, step: 5, def: 200, unit: 'mm', show: p => p.forma !== 'tondo' },
+        { sec: 'Quadro', id: 'base', label: 'Spessore del fondo', type: 'num', min: 0.8, max: 5, step: 0.2, def: 1.6, unit: 'mm' },
+        { sec: 'Quadro', id: 'foglio', label: 'Spessore dei fogli', type: 'num', min: 0.4, max: 2, step: 0.2, def: 0.8, unit: 'mm', help: 'Nel multicolore è lo spessore dello strato colorato.' },
+        { sec: 'Quadro', id: 'gioco', label: 'Gioco dei fori', type: 'num', min: 0.05, max: 0.5, step: 0.05, def: 0.2, unit: 'mm', show: p => p.modo !== 'multi', help: 'Per lato, tra i palazzi e i fogli. Se i fogli entrano a fatica aumentalo.' },
+        { sec: 'Quadro', id: 'piatto', label: 'Lato del piatto', type: 'num', min: 150, max: 400, step: 1, def: 250, unit: 'mm', help: 'Anycubic Kobra S1: 250 mm.' },
+        { sec: 'Mappa', id: 'strade', label: 'Strade', type: 'select', def: 'vie', options: [['principali', 'Solo principali'], ['vie', 'Tutte le vie'], ['tutte', 'Anche vialetti e sentieri'], ['nessuna', 'Nessuna']] },
+        { sec: 'Mappa', id: 'larghMin', label: 'Strade larghe almeno', type: 'num', min: 0.8, max: 4, step: 0.1, def: 1.2, unit: 'mm', show: p => p.strade !== 'nessuna', help: 'Le strade larghe sono in scala, quelle strette si allargano fino a qui per essere stampabili.' },
+        { sec: 'Mappa', id: 'verde', label: 'Verde', type: 'bool', def: true },
+        { sec: 'Mappa', id: 'acqua', label: 'Acqua', type: 'bool', def: true },
+        { sec: 'Mappa', id: 'palazzi', label: 'Palazzi', type: 'bool', def: true },
+        { sec: 'Mappa', id: 'hStd', label: 'Altezza se manca nei dati', type: 'num', min: 3, max: 60, step: 1, def: 10, unit: 'm', show: p => p.palazzi, help: 'Quasi ovunque la maggior parte dei palazzi non ha l\'altezza nella mappa: quelli prendono questa.' },
+        { sec: 'Mappa', id: 'exagP', label: 'Esagera i palazzi', type: 'num', min: 0.5, max: 5, step: 0.1, def: 1.5, unit: '×' },
+        { sec: 'Mappa', id: 'nord', label: 'Freccia del nord', type: 'bool', def: true, help: 'La mappa ha sempre il nord in alto. La freccia sta nell\'angolo in alto a destra (in cima nel quadro tondo).' },
+        { sec: 'Mappa', id: 'colP', label: 'Palazzi del colore', type: 'select', def: 'terreno', options: [['terreno', 'Del terreno'], ['strade', 'Delle strade']], show: p => p.modo === 'multi' && p.palazzi },
+        { sec: 'Mappa', id: 'rilievo', label: 'Rilievo del terreno', type: 'bool', def: false, show: p => p.modo === 'multi', help: 'Colline e valli vere sotto la città. C\'è solo nel multicolore: i fogli da incollare sono piatti e non possono seguirle.' },
+        { sec: 'Mappa', id: 'exagT', label: 'Esagera il terreno', type: 'num', min: 0.5, max: 8, step: 0.1, def: 1.5, unit: '×', show: p => p.modo === 'multi' && p.rilievo },
+        { sec: 'Targhetta', id: 'targhetta', label: 'Targhetta in basso', type: 'bool', def: true },
+        { sec: 'Targhetta', id: 'titolo', label: 'Titolo', type: 'text', def: '', placeholder: 'vuoto = nome del luogo', show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'sotto', label: 'Riga sotto', type: 'text', def: '', placeholder: 'es. 12 giugno 2021', show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'coord', label: 'Coordinate', type: 'bool', def: true, show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'altTesto', label: 'Altezza titolo', type: 'num', min: 4, max: 25, step: 0.5, def: 8, unit: 'mm', show: p => p.targhetta },
+        { sec: 'Targhetta', id: 'carattere', label: 'Carattere', type: 'select', def: 'tondo', options: FONT_OPTS, show: p => p.targhetta },
+        { sec: 'Segnaposto', id: 'segnaposto', label: 'Segnaposto', type: 'select', def: 'cuore', options: [['nessuno', 'Nessuno'], ['cuore', 'Cuore'], ['spilla', 'Spilla']], help: 'Un pezzo a parte da incollare, sul punto cercato.' },
+        { sec: 'Segnaposto', id: 'dimSegna', label: 'Dimensione', type: 'num', min: 2, max: 40, step: 0.5, def: 5, unit: 'mm', show: p => p.segnaposto !== 'nessuno', help: 'Sotto i 4 mm è un pezzo minuscolo: usa le pinzette per incollarlo.' },
+        { sec: 'Segnaposto', id: 'posSegna', label: 'Posizione', type: 'pad', def: [0, 0], show: p => p.segnaposto !== 'nessuno', help: 'Le frecce lo spostano sul quadro; il centro lo rimette sul punto cercato.' },
+        { sec: 'Cornice', id: 'cornice', label: 'Cornice', type: 'bool', def: true },
+        { sec: 'Cornice', id: 'largCornice', label: 'Larghezza cornice', type: 'num', min: 6, max: 40, step: 1, def: 14, unit: 'mm', show: p => p.cornice },
+        { sec: 'Cornice', id: 'gancio', label: 'Asole per appenderla', type: 'bool', def: true, show: p => p.cornice, help: 'Dietro, per la testa di una vite. La cornice deve essere larga almeno 14 mm.' },
+        ...[['colBase', 'Fondo e palazzi', '#f2efe6', p => p.modo !== 'multi'], ['colAcqua', 'Acqua', '#3f7fb5'], ['colVerde', 'Verde', '#6a9a55'], ['colTerreno', 'Terreno', '#d9cfb8'], ['colStrade', 'Strade', '#3b3f45'], ['colCornice', 'Cornice', '#2b2b2b', p => p.modo !== 'multi' && p.cornice], ['colSegna', 'Segnaposto', '#c8322b', p => p.modo !== 'multi' && p.segnaposto !== 'nessuno']]
+          .map(([id, label, def, show]) => ({ sec: 'Colori', id, label, type: 'color', def, show, ...(id === 'colStrade' ? { help: 'Nel multicolore cornice e segnaposto prendono il colore delle strade, per restare a 4 filamenti.' } : {}) })),
+      ],
+    },
     ripiano: {
       label: 'Mensola',
       params: [
@@ -16555,6 +17522,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     { id: 'vasi', title: 'Vasi', cat: 'Casa e giardino', desc: 'Vasi e fioriere per aromatiche, normali con sottovaso o autoirriganti.', modes: ['vaso'], thumb: 'vaso' },
     { id: 'barattoli', title: 'Barattoli', cat: 'Casa e giardino', desc: 'Barattoli tondi con tappo a vite: filetto grosso che si chiude con un giro solo, cinque misure o le tue, scritta, loghi e il tuo SVG sul tappo. Senza supporti.', modes: ['barattolo'], thumb: 'barattolo' },
     { id: 'supporti', title: 'Mensole, reggimensole e ganci', cat: 'Casa e giardino', desc: 'Mensole tipo MOSSLANDA con schienale e viti in alto, o piatte, in tante forme e divise in pezzi col carico massimo calcolato; squadre per mensole con rinforzo e viti, ganci a muro, appendiabiti, ganci sopra porta, per tubi e a S.', modes: ['ripiano', 'mensola', 'gancio'], thumb: 'gancio' },
+    { id: 'mappa', title: 'Quadro mappa', cat: 'Casa e giardino', desc: 'Un pezzo di città da appendere: palazzi, strade, verde e acqua veri, da un indirizzo o da coordinate. A strati da incollare, un colore per foglio, o multicolore con il rilievo del terreno; cornice, targhetta e segnaposto. Internet serve solo per scaricare la mappa.', modes: ['mappa'], thumb: 'mappa' },
     { id: 'tubi', title: 'Tubi e guarnizioni', cat: 'Casa e giardino', desc: 'Raccordi per tubi, fontane e irrigazione con filetto gas da 1/8" a 2", portagomma e incastro con O-ring per le fontane, dritti, a gomito, a T, a Y e tappi; O-ring AS568, anelli e guarnizioni piatte da stampare in TPU.', modes: ['raccordo', 'oring'], thumb: 'raccordo' },
     { id: 'powerbank', title: 'Powerbank', cat: 'Elettronica', desc: 'Scatola per un powerbank fai-da-te: celle 18650 con contatti a molla come le pile, quattro schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste.', modes: ['powerbank'], thumb: 'powerbank' },
     { id: 'schede', title: 'Box schede ESP', cat: 'Elettronica', desc: 'Scatola per un processore ESP e i suoi moduli, in fila sul fondo nei loro alloggi, piedini in su, USB che esce dalla parete. In costruzione, un passo alla volta.', modes: ['schede'], thumb: 'schede' },
@@ -16578,6 +17546,12 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
   const genHist = new SPWB.History(100);
   const genSnap = (mode) => ({ mode: mode || state.mode, v: state.values[mode || state.mode] ? JSON.parse(JSON.stringify(state.values[mode || state.mode])) : null });
   const remember = (key, mode) => genHist.push(genSnap(mode), key);
+  // aggiunge a una mappa già scaricata i dati IGM della stessa area; dice se il browser li ha salvati
+  async function leggiIgm(file, id) {
+    const M = SPMAPPA.get(id); if (!M) throw new Error('prima scarica la mappa');
+    const igm = await SPIGM.estrai(file, M, (t) => setStatus(t, 'busy'));
+    return SPMAPPA.salva(Object.assign({}, M, { igm }));
+  }
   function values(mode) {
     const v = {};
     for (const p of MODES[mode].params) {
@@ -16618,6 +17592,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
   }
   const fmtNum = (v, step) => { const d = step < 1 ? (String(step).split('.')[1] || '').length : 0; return Number(v).toFixed(d); };
 
+  // quadro mappa: luogo cercato ma non ancora scaricato
+  let mappaTesto = '', mappaCoord = ['', ''], mappaTrovati = [], mappaScelta = null, mappaOccupata = false, mappaAvvisi = [], igmFile = null, igmProv = '';
   function renderParams() {
     const mode = state.mode, v = values(mode);
     panel.innerHTML = '';
@@ -16727,6 +17703,88 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         const nb = row.querySelector('.nobg');
         if (nb) nb.addEventListener('change', () => { const pal = svgPal(cur.text, nb.checked); if (pal) apply(Object.assign({}, cur, { noBg: nb.checked, pal })); });
         const cl = row.querySelector('.clear'); if (cl) cl.addEventListener('click', () => apply(null, p.unuse));   // via il file: si torna al disegno di prima
+      } else if (p.type === 'luogo') {
+        // ricerca del luogo: parte solo con il pulsante o Invio
+        row.classList.add('luogo-row');
+        const sc = mappaScelta || v[p.id];
+        row.innerHTML = `<div class="svg-card"><label for="${idAttr}"><b>${p.label}</b></label>
+          <div class="luogo-in"><input class="txt" type="text" id="${idAttr}" value="${esc(mappaTesto)}" placeholder="es. Piazza Navona, Roma" autocomplete="off"><button type="button" class="btn cerca">Cerca</button></div>
+          ${mappaTrovati.length > 1 ? `<select class="txt" aria-label="Luoghi trovati">${mappaTrovati.map((q, i) => `<option value="${i}"${q === mappaScelta ? ' selected' : ''}>${esc(q.lungo || q.nome)}</option>`).join('')}</select>` : ''}
+          <div class="luogo-o">oppure le coordinate</div>
+          <div class="luogo-in"><input class="txt lat" type="text" inputmode="text" aria-label="Latitudine" placeholder="Latitudine" value="${esc(mappaCoord[0])}" autocomplete="off"><input class="txt lon" type="text" inputmode="text" aria-label="Longitudine" placeholder="Longitudine" value="${esc(mappaCoord[1])}" autocomplete="off"><button type="button" class="btn usa">Usa</button></div>
+          <div class="svg-hint">${sc ? `Centro: ${esc(sc.nome || 'coordinate')} (${(+sc.lat).toFixed(5)}, ${(+sc.lon).toFixed(5)})` : 'Le coordinate puoi anche incollarle tutte e due insieme nella prima casella, come le copi da una mappa web.'}</div></div>`;
+        const ti = row.querySelector('input'), bt = row.querySelector('.cerca'), sl = row.querySelector('select');
+        const la = row.querySelector('.lat'), lo = row.querySelector('.lon');
+        // coordinate incollate insieme in una casella: si dividono da sole
+        const dividi = (e) => { const c = SPMAPPA.coordinate(e.target.value); if (c) { la.value = c.lat; lo.value = c.lon; } };
+        const usa = () => {
+          const c = SPMAPPA.coordinate(la.value.trim().replace(',', '.') + '; ' + lo.value.trim().replace(',', '.'));
+          if (!c) { setStatus('Coordinate non valide: servono latitudine e longitudine, per esempio 41.8986 e 12.4769', 'err'); return; }
+          mappaCoord = [String(c.lat), String(c.lon)]; mappaTesto = ''; mappaTrovati = []; mappaScelta = { nome: '', lat: c.lat, lon: c.lon };
+          renderParams(); setStatus('Coordinate impostate: scegli il lato dell\'area e premi Scarica mappa', 'ok');
+        };
+        for (const x of [la, lo]) { x.addEventListener('input', dividi); x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); usa(); } }); }
+        row.querySelector('.usa').addEventListener('click', usa);
+        const go = async () => {
+          mappaTesto = ti.value.trim(); if (!mappaTesto || mappaOccupata) return;
+          mappaOccupata = true; bt.disabled = true; setStatus('Cerco il luogo…', 'busy');
+          try {
+            const r = await SPMAPPA.cerca(mappaTesto);
+            if (r.length) { mappaTrovati = r; mappaScelta = r[0]; mappaCoord = ['', '']; setStatus('Luogo trovato: scegli il lato dell\'area e premi Scarica mappa', 'ok'); }
+            else setStatus('Luogo non trovato: prova ad aggiungere la città, o scrivi le coordinate', 'err');
+          } catch (e) { setStatus('Ricerca non riuscita: ' + e.message, 'err'); }
+          mappaOccupata = false; if (state.mode === 'mappa') renderParams();
+        };
+        bt.addEventListener('click', go);
+        ti.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+        if (sl) sl.addEventListener('change', () => { mappaScelta = mappaTrovati[+sl.value]; renderParams(); });
+      } else if (p.type === 'scarica') {
+        row.classList.add('luogo-row');
+        const l = v.luogo, persa = l && mappePerse.has(l.id);
+        row.innerHTML = `<button type="button" class="btn primary scarica"${mappaScelta || l ? '' : ' disabled'}>Scarica mappa</button>
+          <div class="svg-hint">${persa ? 'Questa mappa non è in questo browser: premi Scarica mappa per riaverla.' : l ? `In uso: ${esc(l.nome || 'coordinate')}, ${fmtNum(l.lato, 1)} m, del ${esc(String(l.data).split('-').reverse().join('/'))}. ${mappaAvvisi.length ? 'Attenzione: ' + esc(mappaAvvisi.join('; ')) + '.' : 'Resta salvata nel browser, poi si lavora anche senza rete.'}` : 'Quella che vedi è una città inventata.'}</div>
+          <div class="svg-hint">Internet si usa solo premendo Cerca e Scarica: ai server pubblici arrivano il luogo cercato e l'area. Dati © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, quote: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a>.</div>`;
+        const bt = row.querySelector('.scarica');
+        bt.addEventListener('click', async () => {
+          const dove = mappaScelta || values('mappa').luogo; if (!dove || mappaOccupata) return;
+          mappaOccupata = true; bt.disabled = true;
+          try {
+            const { rif, avvisi } = await SPMAPPA.scarica(dove, +values('mappa').latoM, (t) => setStatus(t, 'busy'));
+            remember('mappa:' + rif.id, 'mappa');
+            Object.assign((state.values.mappa ||= {}), { luogo: rif }, mappaScelta ? { posSegna: [0, 0] } : {});
+            mappaScelta = null; mappaTrovati = []; save();
+            mappaAvvisi = avvisi;
+            // file IGM già scelto in questa sessione: si rilegge per la nuova area
+            if (igmFile) { try { await leggiIgm(igmFile, rif.id); } catch (e) { mappaAvvisi = avvisi.concat('dati IGM non letti: ' + e.message); } }
+            if (state.mode === 'mappa') { renderParams(); regen(); }
+          } catch (e) { setStatus('Mappa non scaricata: ' + e.message, 'err'); bt.disabled = false; }
+          mappaOccupata = false;
+        });
+      } else if (p.type === 'fonte') {
+        // da dove vengono i dati: OpenStreetMap, il file provinciale dell'IGM o i due insieme
+        row.classList.add('luogo-row');
+        const M = v.luogo && SPMAPPA.get(v.luogo.id), n1 = (x) => x.toFixed(1).replace('.', ',');
+        const riga = (f, nome) => { const c = SPIGM.conta(SPIGM.vista(M, f)); return `<label class="fonte-o"><input type="radio" name="fonte" value="${f}"${v.fonte === f ? ' checked' : ''}><span><b>${nome}</b><br>strade ${n1(c.strade)} km · verde ${n1(c.verde)} ettari · ${c.palazzi} palazzi</span></label>`; };
+        row.innerHTML = `<div class="sub">${esc(p.label)}</div>
+          ${M && M.igm ? `<div role="radiogroup" aria-label="${esc(p.label)}">${riga('osm', 'Solo OpenStreetMap')}${riga('igm', 'Solo IGM')}${riga('insieme', 'Insieme')}</div>` : '<div class="svg-hint">Mancano verde o strade? In Italia puoi aggiungere i dati ufficiali dell\'IGM: scarica il file della provincia, poi caricalo qui così com\'è.</div>'}
+          <div class="luogo-in"><select class="txt igm-p" aria-label="Provincia"><option value="">Provincia…</option>${SPIGM.PROVINCE.map(x => `<option${x === igmProv ? ' selected' : ''}>${x}</option>`).join('')}</select><a class="btn igm-s" target="_blank" rel="noopener">Scarica il file</a></div>
+          <button type="button" class="btn igm-c">${M && M.igm ? 'Carica un altro file IGM' : 'Carica il file IGM'}</button><input type="file" accept=".zip" hidden>
+          <div class="svg-hint">Il file è grande (Napoli 134 MB) e resta sul tuo computer: qui si legge solo la tua zona. Dati © <a href="https://www.igmi.org/it/dbsn-database-di-sintesi-nazionale" target="_blank" rel="noopener">IGM, DBSN</a>, licenza ODbL.</div>`;
+        const ps = row.querySelector('.igm-p'), sc = row.querySelector('.igm-s'), fi = row.querySelector('input[type=file]'), ca = row.querySelector('.igm-c');
+        const link = () => { igmProv = ps.value; if (igmProv) sc.href = SPIGM.indirizzo(igmProv); else sc.removeAttribute('href'); sc.setAttribute('aria-disabled', String(!igmProv)); };
+        link(); ps.addEventListener('change', link);
+        row.querySelectorAll('input[name=fonte]').forEach(r => r.addEventListener('change', () => { remember('fonte:' + r.value, 'mappa'); (state.values.mappa ||= {}).fonte = r.value; save(); regen(); }));
+        ca.disabled = !M; ca.addEventListener('click', () => fi.click());
+        fi.addEventListener('change', async () => {
+          const f = fi.files[0], l = values('mappa').luogo; if (!f || !l || mappaOccupata) return;
+          mappaOccupata = true; ca.disabled = true;
+          try {
+            const ok = await leggiIgm(f, l.id); igmFile = f;
+            mappaAvvisi = ok ? [] : ['il browser non salva i dati IGM: restano fino a quando chiudi la pagina'];
+            if (state.mode === 'mappa') { renderParams(); regen(); }
+          } catch (e) { console.error(e); setStatus('Dati IGM non letti: ' + e.message, 'err'); ca.disabled = false; fi.value = ''; }
+          mappaOccupata = false;
+        });
       } else if (p.type === 'pad') {
         // croce di frecce per spostare la scritta: 1 mm a clic (0,2 mm tenendo premuto Maiusc), il centro la rimette al centro.
         // Con move/center (pallina) le frecce cambiano altri valori, per esempio lato e altezza sulla sfera
@@ -17020,7 +18078,7 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
   function plateParts(res) {
     const wrap = $('#plateWrap'), sel = $('#plateSel');
     if (!res.bed) { wrap.hidden = true; return res.parts; }
-    const { units, n } = packPlates(res.parts, res.bed);
+    const { units, n } = packPlates(res.parts, res.bed, res.piattiColore);
     if (plateView !== 'montata' && plateView !== 'tutti' && +plateView >= n) plateView = 'montata';
     const names = Array.from({ length: n }, (_, k) => units.filter(u => u.plate === k).map(u => u.name.replace(/^Mensola pezzo /, 'pezzo ').replace(/^Perni.*/, 'perni')).join(' + '));
     sel.innerHTML = [['montata', 'Montata'], ...(n > 1 ? [['tutti', `Tutti i piatti (${n})`]] : []), ...names.map((t, k) => [String(k), `Piatto ${k + 1}: ${t}`])]
@@ -17183,9 +18241,19 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     b.classList.toggle('indet', f === true);
     b.firstElementChild.style.width = typeof f === 'number' ? Math.round(Math.max(0.02, Math.min(1, f)) * 100) + '%' : '';
   }
+  const mappePerse = new Set();   // mappe che non sono in questo browser
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(regen, ms); }
   function regen() {
     if (!G) return;
+    // quadro mappa: la mappa scaricata sta nell'archivio del browser, si legge la prima volta che serve
+    if (state.mode === 'mappa') {
+      const l = values('mappa').luogo;
+      if (l && l.id && !SPMAPPA.get(l.id) && !mappePerse.has(l.id)) {
+        setStatus('Leggo la mappa salvata…', 'busy');
+        SPMAPPA.carica(l.id).then(m => { if (!m) mappePerse.add(l.id); if (state.mode === 'mappa') { renderParams(); regen(); } });
+        return;
+      }
+    }
     setStatus('Generazione…', 'busy');
     requestAnimationFrame(() => setTimeout(() => {
       try { showResult(G.build(state.mode, values(state.mode))); }
@@ -17223,7 +18291,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     return units;
   }
   // pezzi grandi (res.bed = lato del piatto): ogni pezzo su un piatto, a file, quanti ce ne stanno; piatti in griglia come in Taglia
-  function packPlates(parts, bed) {
+  // con piattiColore (quadro mappa) su un piatto vanno solo pezzi con gli stessi colori: si stampa ognuno col suo filamento
+  function packPlates(parts, bed, perColore) {
     const units = printUnits(parts), gap = 8, M = 3, plates = [];
     const dims = (u) => [u.max[0] - u.min[0], u.max[1] - u.min[1]];
     const put = (pl, u) => {
@@ -17233,9 +18302,10 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
       if (y + d > bed - M + 1e-6 && pl.rows.length) return false;
       pl.rows.push({ y, h: d, x: M + w + gap }); u.lx = M; u.ly = y; return true;
     };
-    for (const u of [...units].sort((a, b) => dims(b)[1] - dims(a)[1] || dims(b)[0] - dims(a)[0])) {
-      let pl = plates.find(q => put(q, u));
-      if (!pl) { pl = { rows: [], i: plates.length }; plates.push(pl); put(pl, u); }
+    for (const u of perColore ? units : [...units].sort((a, b) => dims(b)[1] - dims(a)[1] || dims(b)[0] - dims(a)[0])) {   // coi colori resta l'ordine di montaggio
+      const col = perColore ? u.members.map(m => m.part.color).join() : '';
+      let pl = plates.find(q => q.col === col && put(q, u));
+      if (!pl) { pl = { rows: [], i: plates.length, col }; plates.push(pl); put(pl, u); }
       u.plate = pl.i;
     }
     const n = plates.length, v = Math.sqrt(n), cols = v > Math.round(v) ? Math.round(v) + 1 : Math.round(v);
@@ -17246,34 +18316,49 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
     return { units, n };
   }
   // 3MF con i piatti nel formato di Bambu Studio (lo leggono Anycubic Slicer Next, Bambu Studio e OrcaSlicer), come quello di Taglia
+  // impostazioni del progetto (stampante, profilo, colori dei filamenti). Senza, lo slicer tratta il file come semplici modelli:
+  // crea i piatti ma centra tutto il gruppo di pezzi sul primo, e i pezzi finiscono fuori posto
+  function projectSettings(colors) {
+    const P = window.SPLAB_KS1, n = Math.max(1, colors.length), rip = (v) => Array(n).fill(v), o = Object.assign({}, P.base);
+    for (const k in P.fil) o[k] = rip(P.fil[k]);
+    o.filament_colour = colors.length ? colors.map(c => String(c).toUpperCase()) : ['#F2F2F2'];
+    o.flush_volumes_matrix = Array.from({ length: n * n }, (_, i) => (i % (n + 1) ? '280' : '0'));
+    o.flush_volumes_vector = Array(2 * n).fill('140');
+    o.different_settings_to_system = Array(n + 2).fill('');
+    return JSON.stringify(o, null, 4);
+  }
   function build3MFPlates(res, title) {
-    const { units, n } = packPlates(res.parts, res.bed);
+    const { units, n } = packPlates(res.parts, res.bed, res.piattiColore);
     const uuid = (a, b) => `${a.toString(16).padStart(8, '0')}-5353-4c03-9d28-${b.toString(16).padStart(12, '0')}`;
     const NS = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"', BNS = 'xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"';
     const meshXML = (mesh) => { const { pos, tri } = mesh, o = ['<mesh><vertices>']; for (let k = 0; k < pos.length; k += 3) o.push(`<vertex x="${n4(pos[k])}" y="${n4(pos[k + 1])}" z="${n4(pos[k + 2])}"/>`); o.push('</vertices><triangles>'); for (let k = 0; k < tri.length; k += 3) o.push(`<triangle v1="${tri[k]}" v2="${tri[k + 1]}" v3="${tri[k + 2]}"/>`); o.push('</triangles></mesh>'); return o.join(''); };
     const files = [], rootObjs = [], items = [], cfg = [], plates = Array.from({ length: n }, () => []);
+    const colors = [...new Set(units.flatMap(u => u.members.map(m => m.part.color)).filter(Boolean))], extOf = (m) => Math.max(1, colors.indexOf(m.part.color) + 1);
+    const plName = (k) => (res.piattiColore ? units.filter(u => u.plate === k).map(u => u.name).join(' + ').slice(0, 60) : `Piatto ${k + 1}`);
     let id = 0;
     units.forEach((u, i) => {
       const path = `3D/Objects/object_${i + 1}.model`, mids = u.members.map(() => ++id), oid = ++id;
       files.push([path, `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS} ${BNS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n${u.members.map((m, k) => `  <object id="${mids[k]}" p:UUID="${uuid(i + 1, 10 + k)}" type="model">${meshXML(m.mesh)}</object>`).join('\n')}\n </resources>\n <build/>\n</model>`]);
       rootObjs.push(`  <object id="${oid}" p:UUID="${uuid(i + 1, 2)}" type="model">\n   <components>\n${mids.map((m, k) => `    <component p:path="/${path}" objectid="${m}" p:UUID="${uuid(i + 1, 100 + k)}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`).join('\n')}\n   </components>\n  </object>`);
       items.push(`  <item objectid="${oid}" p:UUID="${uuid(i + 1, 4)}" transform="1 0 0 0 1 0 0 0 1 ${n4(u.tx)} ${n4(u.ty)} ${n4(u.tz)}" printable="1"/>`);
-      cfg.push(`  <object id="${oid}">\n    <metadata key="name" value="${esc(u.name)}"/>\n    <metadata key="extruder" value="1"/>\n${u.members.map((m, k) => `    <part id="${mids[k]}" subtype="normal_part">\n      <metadata key="name" value="${esc(m.part.name)}"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>`).join('\n')}\n  </object>`);
+      cfg.push(`  <object id="${oid}">\n    <metadata key="name" value="${esc(u.name)}"/>\n    <metadata key="extruder" value="${extOf(u.members[0])}"/>\n${u.members.map((m, k) => `    <part id="${mids[k]}" subtype="normal_part">\n      <metadata key="name" value="${esc(m.part.name)}"/>\n${colors.length > 1 ? `      <metadata key="extruder" value="${extOf(m)}"/>\n` : ''}      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>`).join('\n')}\n  </object>`);
       plates[u.plate].push(oid);
     });
     let ident = 100;
-    const cfgPlates = plates.map((ids, k) => `  <plate>\n    <metadata key="plater_id" value="${k + 1}"/>\n    <metadata key="plater_name" value="Piatto ${k + 1}"/>\n    <metadata key="locked" value="false"/>\n${ids.map(o => `    <model_instance>\n      <metadata key="object_id" value="${o}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${ident++}"/>\n    </model_instance>`).join('\n')}\n  </plate>`);
+    const cfgPlates = plates.map((ids, k) => `  <plate>\n    <metadata key="plater_id" value="${k + 1}"/>\n    <metadata key="plater_name" value="${esc(plName(k))}"/>\n    <metadata key="locked" value="false"/>\n${ids.map(o => `    <model_instance>\n      <metadata key="object_id" value="${o}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${ident++}"/>\n    </model_instance>`).join('\n')}\n  </plate>`);
     const model = `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ${NS} ${BNS}>\n <metadata name="Application">BambuStudio-02.00.00.00</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Designer">SP Lab</metadata>\n <metadata name="CreationDate">${new Date().toISOString().slice(0, 10)}</metadata>\n <resources>\n${rootObjs.join('\n')}\n </resources>\n <build p:UUID="${uuid(0, 5)}">\n${items.join('\n')}\n </build>\n</model>`;
     const rels = (list) => `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n${list.join('\n')}\n</Relationships>`;
     const ct = `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="config" ContentType="text/xml"/>\n</Types>`;
     return zip([['[Content_Types].xml', ct], ['_rels/.rels', rels([' <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>'])], ['3D/3dmodel.model', model],
       ['3D/_rels/3dmodel.model.rels', rels(files.map(([pth], i) => ` <Relationship Target="/${pth}" Id="rel-${i + 1}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>`))], ...files,
-      ['Metadata/model_settings.config', `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${cfg.join('\n')}\n${cfgPlates.join('\n')}\n</config>\n`]]);
+      ['Metadata/model_settings.config', `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${cfg.join('\n')}\n${cfgPlates.join('\n')}\n</config>\n`],
+      // il profilo è della Kobra S1: con un piatto di altra misura la griglia non tornerebbe
+      ...(+res.bed === 250 ? [['Metadata/project_settings.config', projectSettings(colors)]] : [])]);
   }
   const n4 = (v) => { const s = (Math.round(v * 10000) / 10000).toString(); return s === '-0' ? '0' : s; };
   const hex8 = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c.toUpperCase() + 'FF' : '#808080FF');
   function build3MF(res, title) {
-    if (res.bed && !res.parts.some(p => p.color)) return build3MFPlates(res, title);
+    if (res.bed && (res.piattiColore || !res.parts.some(p => p.color))) return build3MFPlates(res, title);
     const units = layoutForPrint(res.parts);
     // colori come materiali base: gli slicer li mostrano e li propongono come filamenti
     const colors = [...new Set(units.flatMap(u => u.members.map(m => m.part.color)).filter(Boolean))];
@@ -17400,6 +18485,7 @@ ${build}</build>
       return `raccordo_${v.forma}_${ks.map(one).join('_')}`.replace(/\./g, ',');
     }
     if (state.mode === 'collare') { const nm = String(v.davanti || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24); return `medaglietta_${v.forma}${nm ? '_' + nm : ''}`; }
+    if (state.mode === 'mappa') return `quadro-mappa_${String(v.titolo || (v.luogo && v.luogo.nome) || (v.luogo ? 'coordinate' : 'esempio')).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30)}_${v.modo === 'multi' ? 'multicolore' : 'strati'}_${v.larghezza}mm`;
     if (state.mode === 'placca') return `placca-${v.marca}_${v.nmod}moduli${v.chiusa ? '_chiusa' : ''}${v.prova ? '_prova' : ''}`;
     if (state.mode === 'scatolaEl') return `scatola-${v.scatola}_${v.tipo}_${v.profondita}mm`;
     if (state.mode === 'coperchioEl') return `coperchio-${v.scatola}${v.foro === 'tondo' ? '_foro' + v.diametro : v.foro === 'rett' ? '_foro' + v.foroL + 'x' + v.foroA : ''}`;
