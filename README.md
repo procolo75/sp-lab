@@ -43,6 +43,7 @@ La pagina iniziale mostra un riquadro per ogni generatore, tre per riga, con la 
 | **Vasi** | Vasi per piante aromatiche: tondi, quadrati, esagonali o fioriera a scomparti; normali con sottovaso oppure autoirriganti | da 1 a 5 |
 | **Mensola** | Mensola tipo IKEA MOSSLANDA (schienale che sale sopra il piano con le viti in alto, labbro e scanalatura per le cornici) oppure piatta da appoggiare sui reggimensola; dritta, con gli angoli tondi, ad arco, ad angolo o a quarto di cerchio; carico massimo calcolato da misure e materiale; divisa in pezzi se non sta nel piatto | da 1 a quanti servono, più i perni |
 | **Reggimensola** | Squadra per mensole con rinforzo a triangolo (pieno o traforato), puntone, raccordo curvo o arco, viti svasate e labbro antiscivolo | quante ne vuoi |
+| **Scaffale** | Scaffale leggero a misura, da 2 a 8 ripiani a griglia o chiusi, con viti e dadi o perni esagonali; modulare, un ripiano in più si aggiunge dopo | fianchi, ripiani, squadrette, perni |
 | **Gancio** | Gancio a muro o appendiabiti con più ganci, sopra porta o anta, per tubo o bastone, a S; fissaggio a viti, biadesivo o magneti | 1 |
 | **Powerbank** | Scatola per un powerbank fai-da-te: portapile già pronto (o contatti a molla), cinque schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste con scritta, loghi e il tuo SVG | scatola e coperchio (anche a colori) |
 | **Barattolo** | Barattolo tondo con tappo a vite che si chiude con un giro: cinque misure pronte o le tue, filetto grosso senza supporti, scritta, loghi e il tuo SVG sul tappo | barattolo e tappo (anche a colori) |
@@ -226,6 +227,15 @@ In ogni scritta puoi mettere il **viso** e il **viso di Natale** (con cappello d
   - vaso interno che si appoggia sul bordo, con tubo per riempire;
   - cestello pescante forato, separato, che porta l'acqua alle radici.
 - Il programma calcola **litri di terra** e **millilitri di riserva d'acqua**.
+
+### Scaffali
+- Larghezza, profondità, numero di ripiani e distanze (uguali o una per una). Oltre il piatto si divide in campate, con un fianco sotto ogni giunto.
+- **Modulare:** i montanti si dividono appena sopra ogni ripiano. Per aggiungerne uno si stacca la cima, si infila il modulo (*Cosa stampare: un ripiano in più*) e si rimette la cima: gli altri pezzi restano quelli.
+- **Agganci:** viti a testa svasata M3, M4 o M5 con i dadi infilati nelle fessure, oppure perni esagonali stampati. I ripiani poggiano sulle traverse: gli agganci tengono solo fermo.
+- **Leggero:** montanti a canale con nervature, ripiani da 1,6 mm vuoti sotto. Il riquadro misure dà filamento, viti e carico stimato.
+- Squadrette dietro contro lo sbandamento e fori per fissarlo al muro.
+- *Cosa stampare:* tutto, solo i ripiani, solo i fianchi, solo squadrette e perni, un ripiano in più, il pezzo di prova degli agganci.
+- Niente supporti: fianchi sdraiati, ripiani capovolti, squadrette piatte.
 
 ### Mensole, reggimensole e ganci
 ![Reggimensole e ganci](docs/img/supporti.png)
@@ -532,6 +542,7 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── natale.js   generatori di Natale: forme, scritte, colori
 │   ├── supporti.js reggimensole e ganci
 │   ├── mensole.js  mensole tipo MOSSLANDA o piatte, pezzi, perni e carico massimo
+│   ├── scaffali.js scaffali modulari: fianchi, ripiani, agganci, peso e carico
 │   ├── cover.js    cover per telefoni
 │   ├── telefoni.js misure dei telefoni per le cover
 │   ├── gusci.js    cover già fatte usate così come sono (generato da assets/)
@@ -557,7 +568,7 @@ In tutto SP Lab il **gioco è sempre per lato**: è lo spazio su ogni lato tra d
 │   ├── make-logos.mjs  rigenera src/logos.js dagli STL dei loghi
 │   ├── make-gusci.mjs  rigenera src/gusci.js dagli STL delle cover già fatte
 │   └── make-emoji.mjs  rigenera src/emoji.js dai Fluent Emoji
-├── test/           npm test (taglio su forme di prova), node test/texture.mjs, node test/mappa.mjs, node test/cli.mjs modello.stl
+├── test/           npm test (taglio su forme di prova), node test/texture.mjs, node test/mappa.mjs, node test/scaffali.mjs, node test/cli.mjs modello.stl
 └── docs/img/       immagini per questo README
 ```
 

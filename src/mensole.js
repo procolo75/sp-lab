@@ -37,6 +37,8 @@
     const MURO = { cemento: ['cemento o mattone pieno', 300], forato: ['mattone forato', 150], legno: ['legno', 250], cartongesso: ['cartongesso (tasselli a farfalla)', 80] };
     const PIENO = 0.85;   // pareti di 4 perimetri e riempimento ≥ 40%: quasi piene
 
+    H.carico = { MAT, PIENO };   // materiali, usati anche dallo scaffale
+
     // ---------- pianta ----------
     function plan(p) {
       const L = +p.lunghezza, Dp = +p.profondita, f = p.forma;

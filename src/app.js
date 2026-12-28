@@ -927,6 +927,32 @@
         { sec: 'Stampa', id: 'gioco', label: 'Gioco dei perni', type: 'num', min: 0, max: 0.5, step: 0.05, def: 0.15, unit: 'mm', help: 'Per lato, nei fori dei perni. Se non entrano aumentalo, se ballano diminuiscilo.' },
       ],
     },
+    scaffale: {
+      label: 'Scaffale',
+      params: [
+        { sec: 'Cosa stampare', id: 'cosa', label: 'Cosa stampare', type: 'select', menu: true, def: 'tutto', options: [['tutto', 'Tutto lo scaffale'], ['ripiani', 'Solo i ripiani'], ['fianchi', 'Solo i fianchi (i piedi)'], ['piccoli', 'Solo squadrette e perni'], ['modulo', 'Un ripiano in più, da aggiungere'], ['prova', 'Pezzo di prova degli agganci']],
+          help: 'Un ripiano in più: il modulo da infilare sotto la cima di uno scaffale già stampato con le stesse misure. Il pezzo di prova è un angolo piccolo: stampalo per primo.' },
+        { sec: 'Misure', id: 'larghezza', label: 'Larghezza', type: 'num', min: 100, max: 1500, step: 10, def: 400, unit: 'mm', help: 'Oltre il piatto si divide in campate, con un fianco in più sotto ogni giunto. Fino a 240 mm è una campata sola e consuma molto meno.' },
+        { sec: 'Misure', id: 'profondita', label: 'Profondità', type: 'num', min: 80, max: 240, step: 5, def: 160, unit: 'mm' },
+        { sec: 'Misure', id: 'ripiani', label: 'Numero di ripiani', type: 'int', min: 2, max: 8, def: 3, show: p => p.cosa !== 'modulo', help: 'Puoi aggiungerne altri dopo, senza ristampare quelli che hai.' },
+        { sec: 'Misure', id: 'primo', label: 'Altezza del primo ripiano', type: 'num', min: 50, max: 200, step: 5, def: 80, unit: 'mm', show: p => p.cosa !== 'modulo', help: 'Da terra alla faccia di sopra. Da 66 mm in su ci stanno le squadrette.' },
+        { sec: 'Misure', id: 'uguali', label: 'Ripiani a distanze uguali', type: 'bool', def: true, show: p => p.cosa !== 'modulo' },
+        { sec: 'Misure', id: 'distanza', label: 'Distanza tra i ripiani', type: 'num', min: 100, max: 500, step: 5, def: 190, unit: 'mm', show: p => p.uguali || p.cosa === 'modulo', help: 'Da una faccia di sopra all\'altra: lo spazio libero è circa 35 mm in meno ai lati e 16 in mezzo. Oltre 215 mm circa ogni montante si divide in due pezzi.' },
+        ...[1, 2, 3, 4, 5, 6, 7].map(i => ({ sec: 'Misure', id: 'dist' + i, label: `Dal ripiano ${i} al ${i + 1}`, type: 'num', min: 100, max: 500, step: 5, def: 190, unit: 'mm', show: p => !p.uguali && p.cosa !== 'modulo' && p.ripiani > i })),
+        { sec: 'Ripiani', id: 'superficie', label: 'Superficie', type: 'select', def: 'griglia', options: [['griglia', 'A griglia (più leggera)'], ['piena', 'Piano chiuso']] },
+        { sec: 'Ripiani', id: 'spessore', label: 'Spessore del piano', type: 'num', min: 1.2, max: 4, step: 0.2, def: 1.6, unit: 'mm' },
+        { sec: 'Ripiani', id: 'bordo', label: 'Altezza del bordo', type: 'num', min: 16, max: 30, step: 1, def: 16, unit: 'mm', help: 'È il bordo, con le nervature sotto, che porta il peso. Da 16 a 20 mm il carico quasi raddoppia con pochi grammi in più.' },
+        { sec: 'Agganci', id: 'aggancio', label: 'Tipo', type: 'select', def: 'viti', options: [['viti', 'Viti e dadi'], ['esagono', 'Perni esagonali stampati']], onSet: (k, v) => ({ montante: k === 'viti' ? { M3: 18, M4: 22, M5: 28 }[v.vite] : +v.esagono === 10 ? 20 : 18 }), help: 'Viti: si smonta e si allunga quando vuoi. Perni: niente ferramenta, le squadrette si incollano.' },
+        { sec: 'Agganci', id: 'vite', label: 'Viti', type: 'select', def: 'M3', show: p => p.aggancio === 'viti', options: [['M3', 'M3 a testa svasata'], ['M4', 'M4 a testa svasata'], ['M5', 'M5 a testa svasata']], onSet: (k) => ({ montante: { M3: 18, M4: 22, M5: 28 }[k] }), help: 'Quante e quanto lunghe è scritto nel riquadro misure. Cambiando vite cambia anche la larghezza dei montanti.' },
+        { sec: 'Agganci', id: 'esagono', label: 'Perni', type: 'select', def: '6', show: p => p.aggancio === 'esagono', options: [['6', 'Esagono 6 mm'], ['8', 'Esagono 8 mm'], ['10', 'Esagono 10 mm']], onSet: (k) => ({ montante: +k === 10 ? 20 : 18 }) },
+        { sec: 'Agganci', id: 'gioco', label: 'Gioco dei perni', type: 'num', min: 0, max: 0.5, step: 0.05, def: 0.15, unit: 'mm', show: p => p.aggancio === 'esagono', help: 'Per lato. Se non entrano aumentalo, se ballano diminuiscilo: provalo con il pezzo di prova.' },
+        { sec: 'Montanti', id: 'montante', label: 'Larghezza montanti', type: 'num', min: 16, max: 40, step: 1, def: 18, unit: 'mm', help: 'Vuoti dentro, con nervature, aperti verso l\'interno dello scaffale.' },
+        { sec: 'Montanti', id: 'squadrette', label: 'Squadrette dietro', type: 'bool', def: true, help: 'Triangoli piatti sul ripiano più basso e su quello in cima: impediscono allo scaffale di sbandare di lato.' },
+        { sec: 'Montanti', id: 'muro', label: 'Fori per il muro', type: 'bool', def: true, help: 'Una linguetta sotto il ripiano in cima, per una vite da 4-5 mm a testa svasata per campata: non si ribalta.' },
+        { sec: 'Stampa', id: 'materiale', label: 'Materiale', type: 'select', def: 'pla', options: [['pla', 'PLA'], ['petg', 'PETG'], ['abs', 'ABS / ASA'], ['placf', 'PLA-CF'], ['petgcf', 'PETG-CF'], ['pacf', 'Nylon PA-CF']], help: 'Serve per il peso e per il carico.' },
+        { sec: 'Stampa', id: 'piatto', label: 'Lato del piatto', type: 'num', min: 150, max: 400, step: 1, def: 250, unit: 'mm', help: 'Anycubic Kobra S1: 250 mm.' },
+      ],
+    },
     gancio: {
       label: 'Gancio',
       params: [
@@ -1400,6 +1426,7 @@
     { id: 'vasi', title: 'Vasi', cat: 'Casa e giardino', desc: 'Vasi e fioriere per aromatiche, normali con sottovaso o autoirriganti.', modes: ['vaso'], thumb: 'vaso' },
     { id: 'barattoli', title: 'Barattoli', cat: 'Casa e giardino', desc: 'Barattoli tondi con tappo a vite: filetto grosso che si chiude con un giro solo, cinque misure o le tue, scritta, loghi e il tuo SVG sul tappo. Senza supporti.', modes: ['barattolo'], thumb: 'barattolo' },
     { id: 'supporti', title: 'Mensole, reggimensole e ganci', cat: 'Casa e giardino', desc: 'Mensole tipo MOSSLANDA con schienale e viti in alto, o piatte, in tante forme e divise in pezzi col carico massimo calcolato; squadre per mensole con rinforzo e viti, ganci a muro, appendiabiti, ganci sopra porta, per tubi e a S.', modes: ['ripiano', 'mensola', 'gancio'], thumb: 'gancio' },
+    { id: 'scaffali', title: 'Scaffali', cat: 'Casa e giardino', desc: 'Scaffali leggeri a misura, da 2 a 8 ripiani a griglia o chiusi, con viti o perni esagonali. Ripiani e piedi si stampano a parte, senza supporti, e un ripiano in più si aggiunge quando vuoi.', modes: ['scaffale'], thumb: 'scaffale' },
     { id: 'mappa', title: 'Quadro mappa', cat: 'Casa e giardino', desc: 'Un pezzo di città da appendere: palazzi, strade, verde e acqua veri, da un indirizzo o da coordinate. A strati da incollare, un colore per foglio, o multicolore con il rilievo del terreno; cornice, targhetta e segnaposto. Internet serve solo per scaricare la mappa.', modes: ['mappa'], thumb: 'mappa' },
     { id: 'tubi', title: 'Tubi e guarnizioni', cat: 'Casa e giardino', desc: 'Raccordi per tubi, fontane e irrigazione con filetto gas da 1/8" a 2", portagomma e incastro con O-ring per le fontane, dritti, a gomito, a T, a Y e tappi; O-ring AS568, anelli e guarnizioni piatte da stampare in TPU.', modes: ['raccordo', 'oring'], thumb: 'raccordo' },
     { id: 'powerbank', title: 'Powerbank', cat: 'Elettronica', desc: 'Scatola per un powerbank fai-da-te: celle 18650 con contatti a molla come le pile, quattro schede di ricarica con le porte già al loro posto, coperchio a slitta o a viti nascoste.', modes: ['powerbank'], thumb: 'powerbank' },
@@ -1959,7 +1986,7 @@
     const { units, n } = packPlates(res.parts, res.bed, res.piattiColore);
     if (plateView !== 'montata' && plateView !== 'tutti' && +plateView >= n) plateView = 'montata';
     const names = Array.from({ length: n }, (_, k) => units.filter(u => u.plate === k).map(u => u.name.replace(/^Mensola pezzo /, 'pezzo ').replace(/^Perni.*/, 'perni')).join(' + '));
-    sel.innerHTML = [['montata', 'Montata'], ...(n > 1 ? [['tutti', `Tutti i piatti (${n})`]] : []), ...names.map((t, k) => [String(k), `Piatto ${k + 1}: ${t}`])]
+    sel.innerHTML = [['montata', res.montato ? 'Montato' : 'Montata'], ...(n > 1 ? [['tutti', `Tutti i piatti (${n})`]] : []), ...names.map((t, k) => [String(k), `Piatto ${k + 1}: ${t}`])]
       .map(([v, t]) => `<option value="${v}"${v === String(plateView) ? ' selected' : ''}>${esc(t)}</option>`).join('');
     wrap.hidden = tool !== 'gen';
     if (plateView === 'montata') return res.parts;
@@ -1997,7 +2024,7 @@
     if (tool !== 'gen') { current = res; return; }          // con un altro strumento aperto si mostra al ritorno
     for (const c of [...modelGroup.children]) { modelGroup.remove(c); if (c.userData.cap) c.material.dispose(); }
     capIndex = 0; caps = [];
-    current = res;
+    current = res; SPWB.refresh();                          // si accende "Scarica 3MF" anche alla prima apertura
     let bb = new THREE.Box3(), bbAll = new THREE.Box3();
     const shown = plateParts(res);
     for (const part of shown) {
@@ -2389,6 +2416,7 @@ ${build}</build>
     if (state.mode === 'padel') return `antivibrazione-padel_${v.tipo}_${String(v.foro).replace('.', ',')}mm${nm}`;
     const mis = v.misura === 'custom' ? `M${String(v.diam).replace('.', ',')}x${String(v.passo).replace('.', ',')}` : v.misura;
     if (state.mode === 'ripiano') return `mensola_${v.tipo === 'piatta' ? 'piatta' : v.tipo === 'malmback' ? 'malmback' : 'mosslanda'}_${v.forma}_${v.forma === 'angolare' ? v.lunghezza + '+' + v.lunghezza2 : v.lunghezza}x${v.forma === 'quarto' ? v.lunghezza : v.profondita}`;
+    if (state.mode === 'scaffale') return `scaffale_${v.larghezza}x${v.profondita}_${v.cosa === 'modulo' ? `ripiano-in-piu_${v.distanza}mm` : v.cosa === 'prova' ? 'prova-agganci' : `${v.ripiani}-ripiani${v.cosa === 'tutto' ? '' : '_solo-' + v.cosa}`}`;
     if (state.mode === 'mensola') return `reggimensola_${v.profondita}x${v.altezza}_${v.tipo}`;
     if (state.mode === 'gancio') return v.tipo === 'porta' && v.prova ? 'gancio_porta_prova' : `gancio_${v.tipo}${v.tipo === 'muro' || v.tipo === 'porta' ? '_' + v.numero : ''}`;
     if (state.mode === 'vite') return `vite_${mis}x${v.lunghezza}_${v.testa}`;

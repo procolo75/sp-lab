@@ -30,6 +30,7 @@ parts = [
   rd('src/casetta.js'),
   rd('src/supporti.js'),
   rd('src/mensole.js'),
+  rd('src/scaffali.js'),
   rd('src/cover.js'),
   rd('src/powerbank.js'),
   rd('dati/schede-misure.js'),
