@@ -823,7 +823,7 @@
         const doppio = p.estremita === 'doppio';
         let hh = 0;
         if (doppio) m = union([half(), reg(half().rotate([180, 0, 0]))]);
-        else { hh = Math.max(1.6, 0.3 * d); m = union([half(), roundCyl(0.8 * d + 1, -hh, 0, 0.4, 0.4, seg)]); }
+        else { hh = +p.spessoreBase || Math.max(1.6, 0.3 * d); const sm = Math.min(0.4, hh / 4); m = union([half(), roundCyl(0.8 * d + 1, -hh, 0, sm, sm, seg)]); }
         const tonda = p.base === 'tonda';   // sezione e testa a cerchio intero: niente lati piatti, si stampa in piedi
         if (!tonda) m = flatCut(m, 0.8 * r, true);
         z0 = doppio ? g + lb : hh;
@@ -838,6 +838,7 @@
           if (doppio) parts.push({ name: 'Piastrina di prova 2', m: pl, role: 'inner', at: [x0 + a + 6, 0, 0] });
         }
         info.push(['Perno', `Ø ${fmt(d)} × ${fmt(ext)} mm${doppio ? ', doppio' : ', con testa'}`]);
+        if (!doppio) info.push(['Base', `Ø ${fmt(1.6 * d + 2)} × ${fmt(hh)} mm`]);
         info.push(['Foro nei pezzi', `Ø ${fmt(d + 2 * tol)} mm`]);
         info.push(['Spessore da attraversare', `${fmt(g)} mm${doppio ? ' per lato' : ''}`]);
         info.push(['Dentino', `${fmt(lip)} mm, fessura ${fmt(w)} × ${fmt(sl)} mm`]);
