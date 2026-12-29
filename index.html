@@ -6368,12 +6368,13 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         let hh = 0;
         if (doppio) m = union([half(), reg(half().rotate([180, 0, 0]))]);
         else { hh = Math.max(1.6, 0.3 * d); m = union([half(), roundCyl(0.8 * d + 1, -hh, 0, 0.4, 0.4, seg)]); }
-        m = flatCut(m, 0.8 * r, true);
+        const tonda = p.base === 'tonda';   // sezione e testa a cerchio intero: niente lati piatti, si stampa in piedi
+        if (!tonda) m = flatCut(m, 0.8 * r, true);
         z0 = doppio ? g + lb : hh;
         m = reg(m.translate([0, 0, z0]));
         ext = doppio ? 2 * (g + lb) : g + lb + hh;
-        name = `Perno a scatto Ø${fmt(d)}`;
-        parts.push({ name, m, role: 'body', print: reg(m.rotate([90, 0, 0])) });
+        name = `Perno a scatto Ø${fmt(d)}${tonda ? ' tondo' : ''}`;
+        parts.push({ name, m, role: 'body', print: tonda ? m : reg(m.rotate([90, 0, 0])) });
         if (p.prova) {
           const pl = hole(g);
           const a = plateSide(), x0 = a / 2 + 0.8 * d + 8;
@@ -6384,7 +6385,8 @@ window.__MANIFOLD_WASM__="AGFzbQEAAAABlwRFYAF/AGACf38AYAJ/fwF/YAN/f38AYAF/AX9gBH
         info.push(['Foro nei pezzi', `Ø ${fmt(d + 2 * tol)} mm`]);
         info.push(['Spessore da attraversare', `${fmt(g)} mm${doppio ? ' per lato' : ''}`]);
         info.push(['Dentino', `${fmt(lip)} mm, fessura ${fmt(w)} × ${fmt(sl)} mm`]);
-        info.push(['Stampa', 'sdraiato sul lato piatto (già orientato)']);
+        info.push(['Stampa', !tonda ? 'sdraiato sul lato piatto (già orientato)' : doppio ? 'in piedi su una punta (già orientato), con la tesa (brim)' : 'in piedi sulla testa (già orientato)']);
+        if (tonda) info.push(['Nota', 'In piedi i dentini si piegano contro gli strati: sono più fragili del perno sdraiato']);
         if (sl < 1.2 * d) info.push(['Nota', 'Fessura corta: il perno sarà duro. Aumenta lo spessore o riduci il diametro']);
         return { parts, info };
       }
@@ -17430,6 +17432,8 @@ window.SPLAB_KS1 = {"base":{"accel_to_decel_enable":"1","accel_to_decel_factor":
         { sec: 'Tipo', id: 'tipo', label: 'Tipo di perno', type: 'select', def: 'scatto', options: [['scatto', 'A scatto'], ['cilindrico', 'Spina liscia'], ['testa', 'Con testa']],
           help: 'A scatto: si infila nel foro e si aggancia da solo, per unire due pezzi stampati. Spina: perno di centraggio. Con testa: cerniere e snodi.' },
         { sec: 'Tipo', id: 'estremita', label: 'Estremità', type: 'select', def: 'doppio', options: [['doppio', 'Doppio (unisce due pezzi)'], ['testa', 'Con testa']], show: p => p.tipo === 'scatto' },
+        { sec: 'Tipo', id: 'base', label: 'Base', type: 'select', def: 'piatta', options: [['piatta', 'Con due lati piatti'], ['tonda', 'Circolare']], show: p => p.tipo === 'scatto',
+          help: 'Con due lati piatti: si stampa sdraiato ed è il più robusto. Circolare: gambo e testa sono tondi per intero e riempiono il foro; si stampa in piedi, ma i dentini sono più fragili.' },
         { sec: 'Misure', id: 'diam', label: 'Diametro', type: 'num', min: 3, max: 30, step: 0.5, def: 8, unit: 'mm' },
         { sec: 'Misure', id: 'presa', label: 'Spessore da attraversare', type: 'num', min: 1, max: 60, step: 0.5, def: 6, unit: 'mm', show: p => p.tipo === 'scatto', help: 'Spessore del pezzo nel foro (per il doppio: di ciascun pezzo). Il dentino si aggancia sull\'altra faccia.' },
         { sec: 'Misure', id: 'lunghezza', label: 'Lunghezza', type: 'num', min: 4, max: 300, step: 1, def: 30, unit: 'mm', show: p => p.tipo !== 'scatto' },
@@ -18834,7 +18838,7 @@ ${build}</build>
     if (state.mode === 'gancio') return v.tipo === 'porta' && v.prova ? 'gancio_porta_prova' : `gancio_${v.tipo}${v.tipo === 'muro' || v.tipo === 'porta' ? '_' + v.numero : ''}`;
     if (state.mode === 'vite') return `vite_${mis}x${v.lunghezza}_${v.testa}`;
     if (state.mode === 'bullone') return `bullone_${mis}x${v.lunghezza}_dado-${v.dado}`;
-    return v.tipo === 'scatto' ? `perno_scatto_${v.diam}mm_${v.estremita}` : `perno_${v.tipo}_${v.diam}x${v.lunghezza}`;
+    return v.tipo === 'scatto' ? `perno_scatto_${v.diam}mm_${v.estremita}${v.base === 'tonda' ? '_tondo' : ''}` : `perno_${v.tipo}_${v.diam}x${v.lunghezza}`;
   }
   let downloadsCap;
   const inArtifact = !!window.claude && typeof window.claude.use === 'function';

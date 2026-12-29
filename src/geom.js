@@ -824,12 +824,13 @@
         let hh = 0;
         if (doppio) m = union([half(), reg(half().rotate([180, 0, 0]))]);
         else { hh = Math.max(1.6, 0.3 * d); m = union([half(), roundCyl(0.8 * d + 1, -hh, 0, 0.4, 0.4, seg)]); }
-        m = flatCut(m, 0.8 * r, true);
+        const tonda = p.base === 'tonda';   // sezione e testa a cerchio intero: niente lati piatti, si stampa in piedi
+        if (!tonda) m = flatCut(m, 0.8 * r, true);
         z0 = doppio ? g + lb : hh;
         m = reg(m.translate([0, 0, z0]));
         ext = doppio ? 2 * (g + lb) : g + lb + hh;
-        name = `Perno a scatto Ø${fmt(d)}`;
-        parts.push({ name, m, role: 'body', print: reg(m.rotate([90, 0, 0])) });
+        name = `Perno a scatto Ø${fmt(d)}${tonda ? ' tondo' : ''}`;
+        parts.push({ name, m, role: 'body', print: tonda ? m : reg(m.rotate([90, 0, 0])) });
         if (p.prova) {
           const pl = hole(g);
           const a = plateSide(), x0 = a / 2 + 0.8 * d + 8;
@@ -840,7 +841,8 @@
         info.push(['Foro nei pezzi', `Ø ${fmt(d + 2 * tol)} mm`]);
         info.push(['Spessore da attraversare', `${fmt(g)} mm${doppio ? ' per lato' : ''}`]);
         info.push(['Dentino', `${fmt(lip)} mm, fessura ${fmt(w)} × ${fmt(sl)} mm`]);
-        info.push(['Stampa', 'sdraiato sul lato piatto (già orientato)']);
+        info.push(['Stampa', !tonda ? 'sdraiato sul lato piatto (già orientato)' : doppio ? 'in piedi su una punta (già orientato), con la tesa (brim)' : 'in piedi sulla testa (già orientato)']);
+        if (tonda) info.push(['Nota', 'In piedi i dentini si piegano contro gli strati: sono più fragili del perno sdraiato']);
         if (sl < 1.2 * d) info.push(['Nota', 'Fessura corta: il perno sarà duro. Aumenta lo spessore o riduci il diametro']);
         return { parts, info };
       }

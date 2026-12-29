@@ -399,7 +399,7 @@ Quattro schede: **Placca**, **Scatola**, **Coperchio cieco** e **Prolunga**. Sca
 
 ### Perni
 ![Perno a scatto con piastrine di prova](docs/img/perno.png)
-- **A scatto:** si infila nel foro e si aggancia da solo con due dentini elastici. Doppio, per unire due pezzi, oppure con testa. Imposti diametro e spessore del pezzo da attraversare; il file è già orientato sdraiato sul lato piatto.
+- **A scatto:** si infila nel foro e si aggancia da solo con due dentini elastici. Doppio, per unire due pezzi, oppure con testa. Imposti diametro e spessore del pezzo da attraversare; il file è già orientato sdraiato sul lato piatto. Con *Base: Circolare* gambo e testa sono tondi per intero: si stampa in piedi, con i dentini un po' più fragili.
 - **Spina liscia** con estremità smussate, per centrare due pezzi.
 - **Con testa**, con foro per la coppiglia: per cerniere e snodi.
 - Il riquadro misure indica il **foro da fare nei tuoi pezzi** (diametro + il gioco su entrambi i lati).
