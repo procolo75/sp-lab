@@ -1019,8 +1019,12 @@
         { sec: 'Tipo', id: 'estremita', label: 'Estremità', type: 'select', def: 'doppio', options: [['doppio', 'Doppio (unisce due pezzi)'], ['testa', 'Con testa']], show: p => p.tipo === 'scatto' },
         { sec: 'Tipo', id: 'base', label: 'Base', type: 'select', def: 'piatta', options: [['piatta', 'Con due lati piatti'], ['tonda', 'Circolare']], show: p => p.tipo === 'scatto',
           help: 'Con due lati piatti: si stampa sdraiato ed è il più robusto. Circolare: gambo e testa sono tondi per intero e riempiono il foro; si stampa in piedi, ma i dentini sono più fragili.' },
-        { sec: 'Tipo', id: 'spessoreBase', label: 'Spessore della base', type: 'num', min: 0.8, max: 20, step: 0.2, def: 2.4, unit: 'mm', show: p => p.tipo === 'scatto' && p.estremita === 'testa',
-          help: 'Spessore della testa, la parte larga che resta fuori dal foro. Il doppio non ce l\'ha.' },
+        { sec: 'Testa', id: 'formaTesta', label: 'Forma', type: 'select', def: 'cilindrica', options: [['cilindrica', 'Cilindrica (sporge)'], ['svasata', 'Svasata (a filo)']], show: p => p.tipo === 'scatto' && p.estremita === 'testa',
+          help: 'Svasata: cono a 90° come le viti, entra nel pezzo e resta a filo. Nel pezzo serve la svasatura indicata nel riquadro misure; l\'altezza della testa segue il diametro.' },
+        { sec: 'Testa', id: 'testaDiam', label: 'Diametro', type: 'num', min: 4, max: 80, step: 0.2, def: 14.8, unit: 'mm', show: p => p.tipo === 'scatto' && p.estremita === 'testa',
+          help: 'Diametro della parte larga: almeno 2 mm più del foro.' },
+        { sec: 'Testa', id: 'spessoreBase', label: 'Spessore', type: 'num', min: 0.8, max: 20, step: 0.2, def: 2.4, unit: 'mm', show: p => p.tipo === 'scatto' && p.estremita === 'testa' && p.formaTesta !== 'svasata',
+          help: 'Spessore della parte larga che resta fuori dal foro.' },
         { sec: 'Misure', id: 'diam', label: 'Diametro', type: 'num', min: 3, max: 30, step: 0.5, def: 8, unit: 'mm' },
         { sec: 'Misure', id: 'presa', label: 'Spessore da attraversare', type: 'num', min: 1, max: 60, step: 0.5, def: 6, unit: 'mm', show: p => p.tipo === 'scatto', help: 'Spessore del pezzo nel foro (per il doppio: di ciascun pezzo). Il dentino si aggancia sull\'altra faccia.' },
         { sec: 'Misure', id: 'lunghezza', label: 'Lunghezza', type: 'num', min: 4, max: 300, step: 1, def: 30, unit: 'mm', show: p => p.tipo !== 'scatto' },
@@ -2425,7 +2429,7 @@ ${build}</build>
     if (state.mode === 'gancio') return v.tipo === 'porta' && v.prova ? 'gancio_porta_prova' : `gancio_${v.tipo}${v.tipo === 'muro' || v.tipo === 'porta' ? '_' + v.numero : ''}`;
     if (state.mode === 'vite') return `vite_${mis}x${v.lunghezza}_${v.testa}`;
     if (state.mode === 'bullone') return `bullone_${mis}x${v.lunghezza}_dado-${v.dado}`;
-    return v.tipo === 'scatto' ? `perno_scatto_${v.diam}mm_${v.estremita}${v.base === 'tonda' ? '_tondo' : ''}` : `perno_${v.tipo}_${v.diam}x${v.lunghezza}`;
+    return v.tipo === 'scatto' ? `perno_scatto_${v.diam}mm_${v.estremita}${v.estremita === 'testa' && v.formaTesta === 'svasata' ? '_svasata' : ''}${v.base === 'tonda' ? '_tondo' : ''}` : `perno_${v.tipo}_${v.diam}x${v.lunghezza}`;
   }
   let downloadsCap;
   const inArtifact = !!window.claude && typeof window.claude.use === 'function';

@@ -805,42 +805,49 @@
       const d = p.diam, r = d / 2, tol = p.tolleranza, seg = Math.max(40, Math.min(96, Math.round(d * 6)));
       const parts = [], info = [];
       const plateSide = () => Math.max(2.4 * d + 8, d + 14);
-      const hole = (t) => {   // piastrina di prova con foro
-        const a = plateSide(), rh = r + tol;
-        return sub(slab(a, a, 3, 0, t), union([cylZ(rh, -1, t + 1, 0, 0, seg), coneZ(rh + 1.6, rh, -1, 0.6, seg), coneZ(rh, rh + 1.6, t - 0.6, t + 1, seg)]));
+      const hole = (t, a = plateSide(), sv = null) => {   // piastrina di prova con foro (sv: svasatura sotto, per la testa)
+        const rh = r + tol, sotto = sv ? [cylZ(sv.r, -1, sv.rim, 0, 0, seg), coneZ(sv.r, rh, sv.rim, sv.h, seg)] : [coneZ(rh + 1.6, rh, -1, 0.6, seg)];
+        return sub(slab(a, a, 3, 0, t), union([cylZ(rh, -1, t + 1, 0, 0, seg), ...sotto, coneZ(rh, rh + 1.6, t - 0.6, t + 1, seg)]));
       };
       let m, z0 = 0, headDown = false, name, ext = 0;
       if (p.tipo === 'scatto') {
         const g = p.presa, lip = Math.max(0.4, 0.06 * d), lb = Math.max(2.5, 0.7 * d);
         const w = Math.max(1.2, 2 * lip + 0.6, 0.25 * d);
-        const sl = Math.min(g + lb - 1, lb + Math.max(0.8 * g, 2 * d));
+        let sl = Math.min(g + lb - 1, lb + Math.max(0.8 * g, 2 * d));
+        const doppio = p.estremita === 'doppio', svas = !doppio && p.formaTesta === 'svasata';
+        // testa: Ø scelto, almeno 1 mm per lato più del foro. Svasata a 90° come le viti: sta dentro il pezzo, a filo, e l'altezza segue il Ø
+        const RIM = 0.2, dtAsk = +p.testaDiam || 1.6 * d + 2, dtMin = d + 2 * tol + 2, dtMax = svas ? d + 2 * (Math.max(g / 2, g - 1) - RIM) : Infinity;
+        const dt = Math.min(Math.max(dtAsk, dtMin), dtMax);
+        const hh = doppio ? 0 : svas ? (dt - d) / 2 + RIM : +p.spessoreBase || Math.max(1.6, 0.3 * d);
+        if (svas) sl = Math.min(sl, g + lb - Math.max(1, hh / 2));   // la fessura lascia piena la faccia della testa
         const half = () => {
-          let h = union([cylZ(r, -0.01, g + 0.05, 0, 0, seg), coneZ(r + lip, r * 0.82, g, g + lb, seg)]);
-          const zs = g + lb - sl;
-          h = sub(h, union([box(-w / 2, -d, zs + w / 2, w / 2, d, g + lb + 1), cylY(0, zs + w / 2, w / 2, -d, d, 24)]));
-          return h;
+          let h = union([cylZ(r, svas ? 0 : -0.01, g + 0.05, 0, 0, seg), coneZ(r + lip, r * 0.82, g, g + lb, seg)]);
+          return sub(h, slot());
         };
-        const doppio = p.estremita === 'doppio';
-        let hh = 0;
+        const slot = () => { const zs = g + lb - sl, y = Math.max(d, dt); return union([box(-w / 2, -y, zs + w / 2, w / 2, y, g + lb + 1), cylY(0, zs + w / 2, w / 2, -y, y, 24)]); };
         if (doppio) m = union([half(), reg(half().rotate([180, 0, 0]))]);
-        else { hh = +p.spessoreBase || Math.max(1.6, 0.3 * d); const sm = Math.min(0.4, hh / 4); m = union([half(), roundCyl(0.8 * d + 1, -hh, 0, sm, sm, seg)]); }
+        else if (svas) m = sub(union([cylZ(dt / 2, 0, RIM, 0, 0, seg), coneZ(dt / 2, r, RIM, hh, seg), half()]), slot());
+        else { const sm = Math.min(0.4, hh / 4); m = union([half(), roundCyl(dt / 2, -hh, 0, sm, sm, seg)]); }
         const tonda = p.base === 'tonda';   // sezione e testa a cerchio intero: niente lati piatti, si stampa in piedi
         if (!tonda) m = flatCut(m, 0.8 * r, true);
-        z0 = doppio ? g + lb : hh;
+        z0 = doppio ? g + lb : svas ? 0 : hh;
         m = reg(m.translate([0, 0, z0]));
-        ext = doppio ? 2 * (g + lb) : g + lb + hh;
+        ext = doppio ? 2 * (g + lb) : g + lb + z0;
         name = `Perno a scatto Ø${fmt(d)}${tonda ? ' tondo' : ''}`;
         parts.push({ name, m, role: 'body', print: tonda ? m : reg(m.rotate([90, 0, 0])) });
         if (p.prova) {
-          const pl = hole(g);
-          const a = plateSide(), x0 = a / 2 + 0.8 * d + 8;
-          parts.push({ name: doppio ? 'Piastrina di prova 1' : 'Piastrina di prova', m: pl, role: 'inner', at: [x0, 0, 0] });
+          const a = doppio ? plateSide() : Math.max(plateSide(), dt + 8), x0 = a / 2 + (doppio ? 0.8 * d + 8 : dt / 2 + 7);
+          const pl = hole(g, a, svas ? { r: dt / 2 + tol, h: hh, rim: RIM } : null);
+          parts.push({ name: doppio ? 'Piastrina di prova 1' : 'Piastrina di prova', m: pl, print: svas ? reg(pl.rotate([180, 0, 0])) : undefined, role: 'inner', at: [x0, 0, 0] });
           if (doppio) parts.push({ name: 'Piastrina di prova 2', m: pl, role: 'inner', at: [x0 + a + 6, 0, 0] });
         }
         info.push(['Perno', `Ø ${fmt(d)} × ${fmt(ext)} mm${doppio ? ', doppio' : ', con testa'}`]);
-        if (!doppio) info.push(['Base', `Ø ${fmt(1.6 * d + 2)} × ${fmt(hh)} mm`]);
+        if (!doppio) info.push(['Testa', svas ? `svasata 90°, Ø ${fmt(dt)} mm, a filo del pezzo` : `Ø ${fmt(dt)} × ${fmt(hh)} mm`]);
         info.push(['Foro nei pezzi', `Ø ${fmt(d + 2 * tol)} mm`]);
-        info.push(['Spessore da attraversare', `${fmt(g)} mm${doppio ? ' per lato' : ''}`]);
+        if (svas) info.push(['Svasatura nel pezzo', `90°, Ø ${fmt(dt + 2 * tol)} mm, profonda ${fmt(hh)} mm`]);
+        info.push(['Spessore da attraversare', `${fmt(g)} mm${doppio ? ' per lato' : svas ? ' (testa compresa)' : ''}`]);
+        if (!doppio && dt > dtAsk + 0.01) info.push(['Nota', `~Testa portata a Ø ${fmt(dt)} mm: deve essere più larga del foro`]);
+        if (!doppio && dt < dtAsk - 0.01) info.push(['Nota', `~Testa ridotta a Ø ${fmt(dt)} mm: svasata più grande non sta in ${fmt(g)} mm di spessore`]);
         info.push(['Dentino', `${fmt(lip)} mm, fessura ${fmt(w)} × ${fmt(sl)} mm`]);
         info.push(['Stampa', !tonda ? 'sdraiato sul lato piatto (già orientato)' : doppio ? 'in piedi su una punta (già orientato), con la tesa (brim)' : 'in piedi sulla testa (già orientato)']);
         if (tonda) info.push(['Nota', 'In piedi i dentini si piegano contro gli strati: sono più fragili del perno sdraiato']);
